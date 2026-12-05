@@ -824,6 +824,25 @@ fn hanging_two_sided_reads_are_capped() {
     assert!(!asked.contains(skipped), "a printer picked while every lane was busy isn't asked unless picked again");
 }
 
+/// The ribbon opens the same dialog as Ctrl+P, with its own paper and source-page readout.
+#[test]
+fn print_ribbon_opens_the_live_sheet_preview() {
+    let mut h = harness();
+    h.get_by_role_and_label(Role::Tab, "Printing").click();
+    h.run_steps(6);
+    h.get_by_role_and_label(Role::Button, "Collapse ribbon").click();
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Button, "Print").is_none());
+    h.get_by_role_and_label(Role::Button, "Expand ribbon").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Print").click();
+    h.run_steps(4);
+    h.settle();
+    assert!(h.is_open());
+    assert!(h.query_by_label_contains("Paper size:").is_some());
+    assert!(h.query_by_label_contains("Pages:").is_some());
+}
+
 /// Print as image (Acrobat's Advanced Print Setup) is a choice in the Print dialog's Advanced
 /// section: the saved print-ready PDF carries the page as a picture, no text.
 #[test]

@@ -1336,13 +1336,13 @@ fn a_docked_toolbar_opens_the_editor_from_its_gear() {
 }
 
 #[test]
-fn the_navigation_rail_and_modes_align_with_neighboring_controls() {
+fn the_ribbon_sits_below_the_menu_and_the_view_controls_stay_aligned() {
     use egui::accesskit::Role;
     let (h, _) = harness();
     let midpoint = |role, name| h.get_by_role_and_label(role, name).rect().center();
     let menu = midpoint(Role::MenuItem, "File");
     let mode = midpoint(Role::Tab, "All tools");
-    assert!((menu.y - mode.y).abs() <= 2.0, "the modes and menus share a line: {menu:?}, {mode:?}");
+    assert!(mode.y > menu.y, "the ribbon tabs have their own row below the menu: {menu:?}, {mode:?}");
     let pages = midpoint(Role::Button, "Page thumbnails");
     let zoom = midpoint(Role::Button, "Zoom in");
     assert!((pages.x - zoom.x).abs() <= 1.0, "the view controls align with the panel icons: {pages:?}, {zoom:?}");

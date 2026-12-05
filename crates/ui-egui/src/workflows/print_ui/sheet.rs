@@ -115,10 +115,31 @@ fn shown_sheet(
 
     let paper = Vec2::new(shown.size.0 as f32, shown.size.1 as f32);
     let (w, h) = shown.size;
-    let readout = lbl(d.units.size(w, h));
+    let size = d.units.size(w, h);
+    let readout = lbl(format!("{}: {size}", tl!("Paper size")));
+    const MAX_LISTED_PAGES: usize = 8;
+    let mut source_pages = Vec::with_capacity(MAX_LISTED_PAGES + 1);
+    for placement in &shown.placed {
+        if !source_pages.contains(&placement.page) {
+            source_pages.push(placement.page);
+            if source_pages.len() > MAX_LISTED_PAGES {
+                break;
+            }
+        }
+    }
     let borders = shown.borders.iter().map(|b| Rect::from_two_pos(to_paper(b[0], b[1]), to_paper(b[2], b[3]))).collect();
     let cuts = shown.lines.iter().map(|l| [to_paper(l[0], l[1]), to_paper(l[2], l[3])]).collect();
     let mut notes = Vec::new();
+    if !source_pages.is_empty() {
+        let pages = source_pages
+            .iter()
+            .take(MAX_LISTED_PAGES)
+            .map(|&page| labels.get(page).filter(|label| !label.is_empty()).cloned().unwrap_or_else(|| (page + 1).to_string()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let summary = if source_pages.len() > MAX_LISTED_PAGES { format!("{pages}, …") } else { pages };
+        notes.push(lbl(format!("{}: {summary}", tl!("Pages"))));
+    }
     if d.handling == Handling::Size
         && let Some(p) = shown.placed.first()
     {

@@ -1,107 +1,252 @@
-//! The top slot: the menus, the mode strip, the document buttons and the command search.
+//! The application menu, quick actions and the document ribbon.
 
-use std::borrow::Cow;
-
-use craft::behavior::{DisplayOrder, IconId, ItemSource, SelectionChange};
+use craft::behavior::IconId;
 use craft::keymap::CommandRef;
+use craft::menu::ribbon::{Ribbon, RibbonGroup, RibbonLook, RibbonRow, RibbonTab};
 use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::{CommandSearch, IconButton};
-use craft::ui::contract::{Bind, CollectionEvent, Pad, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::buttons::{Arrangement, Button, CommandSearch, IconButton};
+use craft::ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
 use craft::ui::layout_components::Row;
 use craft::ui::menu::HelpEntry;
 use craft::ui::patterns::panels::CommandPalette;
-use craft::ui::tabs::{Tab, TabKind, TabStrip};
-
 use pdfcraft_engine::catalog::{Availability, TOOL_GROUPS};
 
 use crate::{Mode, PdfCraftApp};
 
-/// The modes the strip offers. Read is a View command, not a tab.
-const MODES: [(Mode, &str); 4] = [(Mode::AllTools, "All tools"), (Mode::Edit, "Edit"), (Mode::Convert, "Convert"), (Mode::Sign, "E-Sign")];
-
-/// The mode labels, keyed by position.
-struct ModeTabs;
-
-impl DisplayOrder<usize> for ModeTabs {
-    fn len(&self) -> usize {
-        MODES.len()
-    }
-
-    fn key(&self, at: usize) -> usize {
-        at
-    }
-
-    fn index_of(&self, key: &usize) -> Option<usize> {
-        (*key < MODES.len()).then_some(*key)
-    }
-
-    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        MODES.get(at).map(|(_, label)| Cow::Borrowed(tl!(*label)))
-    }
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+enum RibbonPage {
+    #[default]
+    Home,
+    Edit,
+    Sign,
+    Pages,
+    Scan,
+    Convert,
+    Print,
 }
 
-impl ItemSource<usize> for ModeTabs {}
+#[derive(Default)]
+pub(crate) struct RibbonState {
+    page: RibbonPage,
+    collapsed: bool,
+}
 
-/// Draw the menus, the mode strip and the buttons after it, then the command palette over them.
 pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let hidden = app.hidden_interface();
-    let menus = app.native_menu.is_none() && !hidden.menubar;
-    Row::new().show(ui, |ui, _| {
-        if menus {
-            // The mode bar insets its controls by the control pad. Give the menu titles the same inset.
+    if app.native_menu.is_none() && !hidden.menubar {
+        Row::new().show(ui, |ui, _| {
             Row::new().pad(Pad::Control).show(ui, |ui, _| app.menu_bar_ui(ui));
-        }
-        // Production replaces the search field with its icon when the field cannot keep its minimum width.
-        let compact_search = ui.available_width() < 140.0 + 116.0;
-        // Below room for the current mode, the search icon and the three document buttons, the buttons give way
-        // (their commands stay in the menus and on their shortcuts) so the search never lands on the strip.
-        let document_buttons = ui.available_width() >= 200.0;
-        // A tab shows its tools panel. With the panel closed, no tab is selected, so the
-        // framework can select the same workspace again by pointer, keyboard, or accessibility.
-        let shown = MODES.iter().position(|(mode, _)| app.left_open() && *mode == app.mode);
-        Bar::new(tl!("Modes"), BarKind::Tool)
-            .trailing(|ui, _| {
-                if hidden.toolbar {
-                    return;
-                }
-                if compact_search {
-                    IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
-                } else {
-                    CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
-                }
-                // Production puts the search first and the document buttons at the right edge.
-                if document_buttons {
-                    IconButton::command(IconId::new("info"), "file.properties").show(ui);
-                    IconButton::command(IconId::new("save"), "file.save").show(ui);
-                    IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
-                }
-            })
-            .show(ui, |ui, _| {
-                if hidden.toolbar {
-                    return;
-                }
-                // The bar lays its parts out along an unbounded row, so the strip takes its natural length (16.3).
-                let strip = TabStrip::new(tl!("Modes")).kind(TabKind::Text).natural_height(true);
-                let strip = match shown {
-                    Some(at) => strip.shown(at),
-                    None => strip,
-                };
-                let out = strip
-                    .show_items(ui, &ModeTabs, &mut |key, _| Tab::new(tl!(MODES[*key % MODES.len()].1)).text_role(craft::theme::TypeRole::Label));
-                for event in out.response.events {
-                    if let CollectionEvent::Selection(SelectionChange::Set(keys)) = event
-                        && let Some((mode, _)) = keys.last().and_then(|at| MODES.get(*at))
-                    {
-                        app.switch_mode(ui.ctx(), *mode, true);
-                    }
-                }
-            });
-    });
+            if !hidden.toolbar {
+                quick_actions(app, ui);
+            }
+        });
+    } else if !hidden.toolbar {
+        quick_actions(app, ui);
+    }
+    if !hidden.toolbar {
+        show_ribbon(app, ui);
+    }
     if app.palette_open {
         let ctx = ui.ctx().clone();
         let entries = palette_entries(app, &ctx);
         CommandPalette::new(tl!("Find tools and commands"), &entries, Bind::bound(&mut app.palette_open)).show(ui);
     }
+}
+
+fn quick_actions(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let wide = ui.available_width() >= 360.0;
+    Bar::new(tl!("Toolbar"), BarKind::Tool)
+        .trailing(|ui, _| {
+            if wide {
+                CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
+            } else {
+                IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
+            }
+            let (icon, label) = if app.ribbon.collapsed { ("chevron_down", tl!("Expand ribbon")) } else { ("chevron_up", tl!("Collapse ribbon")) };
+            if IconButton::new(IconId::new(icon)).label(label).tooltip(label).show(ui).clicked() {
+                app.ribbon.collapsed = !app.ribbon.collapsed;
+            }
+        })
+        .show(ui, |ui, _| {
+            if wide {
+                IconButton::command(IconId::new("save"), "file.save").label(tl!("Save…")).show(ui);
+                IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
+            }
+        });
+}
+
+fn show_ribbon(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let tabs = [
+        RibbonTab::new(Some(RibbonPage::Home), tl!("All tools")),
+        RibbonTab::new(Some(RibbonPage::Edit), tl!("Edit")),
+        RibbonTab::new(Some(RibbonPage::Convert), tl!("Convert")),
+        RibbonTab::new(Some(RibbonPage::Sign), tl!("E-Sign")),
+        RibbonTab::new(Some(RibbonPage::Pages), tl!("Pages")),
+        RibbonTab::new(Some(RibbonPage::Scan), tl!("Scan & OCR")),
+        RibbonTab::new(Some(RibbonPage::Print), tl!("Printing")),
+    ];
+    let page = app.ribbon.page;
+    let selected = match page {
+        RibbonPage::Pages | RibbonPage::Scan | RibbonPage::Print => Some(page),
+        _ if app.left_open() => match app.mode {
+            Mode::AllTools => Some(RibbonPage::Home),
+            Mode::Edit => Some(RibbonPage::Edit),
+            Mode::Convert => Some(RibbonPage::Convert),
+            Mode::Sign => Some(RibbonPage::Sign),
+            Mode::Read => None,
+        },
+        _ => None,
+    };
+    let out = Ribbon::new(tl!("Tools"), &tabs, Bind::given(selected))
+        .look(RibbonLook::new(24, 16).tabs(2).body())
+        .minimised(Bind::bound(&mut app.ribbon.collapsed))
+        .show(ui, |row, tab| show_commands(row, &tab.unwrap_or(page)));
+
+    let picked = out.picked.flatten().or(out.shown.flatten().filter(|tab| Some(*tab) != selected));
+    if let Some(tab) = picked {
+        app.ribbon.page = tab;
+        let mode = match tab {
+            RibbonPage::Home => Some(Mode::AllTools),
+            RibbonPage::Edit => Some(Mode::Edit),
+            RibbonPage::Convert => Some(Mode::Convert),
+            RibbonPage::Sign => Some(Mode::Sign),
+            RibbonPage::Pages | RibbonPage::Scan | RibbonPage::Print => None,
+        };
+        if let Some(mode) = mode {
+            app.switch_mode(ui.ctx(), mode, true);
+        }
+        ui.ctx().request_repaint();
+    }
+}
+
+fn show_commands(row: &mut RibbonRow<'_>, page: &RibbonPage) {
+    match page {
+        RibbonPage::Home => {
+            group(
+                row,
+                "file",
+                tl!("File"),
+                "folder_open",
+                &[("file.open", "folder_open", tl!("Open")), ("file.save", "save", tl!("Save")), ("print.dialog", "printer", tl!("Print"))],
+            );
+            group(
+                row,
+                "reading",
+                tl!("View"),
+                "book-open",
+                &[
+                    ("edit.find", "search", tl!("Find…")),
+                    ("view.zoom.page_level", "maximize_2", tl!("Fit to page")),
+                    ("view.zoom.fit_width", "move-horizontal", tl!("Fit to width")),
+                ],
+            );
+            group(
+                row,
+                "panels",
+                tl!("Workspace"),
+                "panel-left",
+                &[("view.tools_pane", "panel-left", tl!("Tools")), ("view.side_panel", "panel-right", tl!("Panels"))],
+            );
+        }
+        RibbonPage::Edit => {
+            group(
+                row,
+                "editing",
+                tl!("Edit"),
+                "type",
+                &[("edit.text", "type", tl!("Add text")), ("edit.undo", "undo", tl!("Undo")), ("edit.redo", "redo", tl!("Redo"))],
+            );
+            group(
+                row,
+                "review",
+                tl!("Comments"),
+                "message-square-text",
+                &[("comment.highlight", "highlighter", tl!("Highlight text")), ("comment.note", "sticky-note", tl!("Add a sticky note"))],
+            );
+        }
+        RibbonPage::Sign => {
+            group(
+                row,
+                "fill",
+                tl!("Fill & Sign"),
+                "signature",
+                &[("sign.fill.signature", "signature", tl!("Sign")), ("sign.fill.text", "type", tl!("Fill & Sign: add text"))],
+            );
+            group(
+                row,
+                "certificate",
+                tl!("Certificates"),
+                "badge-check",
+                &[("sign.digital", "badge-check", tl!("Digitally sign")), ("sign.panel", "signature", tl!("Signatures panel"))],
+            );
+        }
+        RibbonPage::Pages => {
+            group(
+                row,
+                "organize",
+                tl!("Organize pages"),
+                "layout_grid",
+                &[
+                    ("page.organize", "layout_grid", tl!("Organize pages")),
+                    ("page.rotate_dialog", "rotate_cw", tl!("Rotate pages…")),
+                    ("page.extract", "file-output", tl!("Extract pages…")),
+                ],
+            );
+            group(
+                row,
+                "assembly",
+                tl!("Combine"),
+                "files",
+                &[("page.insert", "file-input", tl!("Insert pages")), ("page.combine", "files", tl!("Combine files…"))],
+            );
+        }
+        RibbonPage::Scan => {
+            group(
+                row,
+                "scan",
+                tl!("Scan & OCR"),
+                "scan-text",
+                &[("ocr.recognize", "scan-text", tl!("Recognize text…")), ("ocr.enhance", "sparkles", tl!("Enhance scanned file"))],
+            );
+        }
+        RibbonPage::Convert => {
+            group(
+                row,
+                "convert",
+                tl!("Convert"),
+                "file-output",
+                &[
+                    ("create.images", "file-input", tl!("Create PDF from images…")),
+                    ("export.image", "image", tl!("Export to image…")),
+                    ("optimize.reduce", "file-minus", tl!("Reduce file size")),
+                ],
+            );
+        }
+        RibbonPage::Print => {
+            group(
+                row,
+                "print",
+                tl!("Output"),
+                "printer",
+                &[("print.dialog", "printer", tl!("Print")), ("file.properties", "info", tl!("Document properties…"))],
+            );
+            group(
+                row,
+                "scale",
+                tl!("View"),
+                "scan",
+                &[("view.zoom.actual_size", "scan", tl!("Actual size")), ("view.zoom.page_level", "maximize_2", tl!("Fit to page"))],
+            );
+        }
+    }
+}
+
+fn group(row: &mut RibbonRow<'_>, key: &str, label: &'static str, icon: &'static str, commands: &[(&'static str, &'static str, &'static str)]) {
+    row.group(RibbonGroup::new(key, label, IconId::new(icon).into()), |ui| {
+        for &(command, icon, label) in commands {
+            Button::command(command).icon(IconId::new(icon)).label(label).arrangement(Arrangement::Stacked).show(ui);
+        }
+    });
 }
 
 /// What the palette searches: the menus' commands, each ready tool group, and the catalogue items

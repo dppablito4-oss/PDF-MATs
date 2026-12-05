@@ -94,7 +94,6 @@ mod agent_settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
 mod app;
-pub(crate) mod brand;
 pub(crate) mod colour_picker;
 pub mod confined_files;
 pub(crate) mod credits_data;
@@ -562,6 +561,7 @@ pub struct PdfCraftApp {
     pub unlock_prompt: Option<UnlockPrompt>,
     /// Standard, full screen with the menu bar, or full screen.
     pub screen_mode: craft::ui::shell::ScreenMode,
+    pub(crate) ribbon: chrome::RibbonState,
     /// The mode full screen mode (⌘L) was entered from, given back on leaving it, so a window
     /// already full screen with its menu bar (F11) stays so.
     screen_mode_before_full_screen: craft::ui::shell::ScreenMode,

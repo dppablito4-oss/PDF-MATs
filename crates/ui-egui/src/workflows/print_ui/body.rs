@@ -6,8 +6,7 @@
 
 use craft::print::ui::PrintSection;
 use craft_ui::buttons::Button;
-use craft_ui::choice::Segmented;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
+use craft_ui::contract::{Props as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::layout_components::Row;
 use craft_ui::patterns::form_dialogs::{DialogFields, Param, ParamKind};
 use craft_ui::runtime::env::{Label, UnitKind};
@@ -81,10 +80,6 @@ fn choice(key: &str, label: Label, options: Vec<(String, Label)>, current: &str)
     Param::new(key, label, ParamKind::choice(options, Some(current.to_owned())))
 }
 
-fn radio(key: &str, label: Label, options: Vec<(String, Label)>, current: &str) -> Param {
-    Param::new(key, label, ParamKind::radio(options, Some(current.to_owned())))
-}
-
 fn check(key: &str, label: Label, on: bool) -> Param {
     Param::new(key, label, ParamKind::bool(on))
 }
@@ -129,31 +124,19 @@ fn button_row(key: &str, label: Label, buttons: Vec<(&'static str, Label, bool, 
     .full_width()
 }
 
-/// The Size, Poster, Multiple, Booklet and Label tabs. A press writes the `handling` field, which `draft_from_fields`
-/// applies through the draft's `set_handling`; every tab but Size is off while an area is chosen.
-fn handling_tabs(d: &PrintDraft) -> Param {
-    let area = d.which == Which::Area;
-    let tabs = [
-        (Handling::Size, lbl(tl!("Size"))),
-        (Handling::Poster, lbl(tl!("Poster"))),
-        (Handling::Multiple, lbl(tl!("Multiple"))),
+/// Keep the composition choice on one row, including when controls are translated.
+fn handling_control(d: &PrintDraft) -> Param {
+    let modes = vec![
+        (Handling::Size, lbl(tl!("Single page"))),
+        (Handling::Multiple, row_label(tl!("Pages per sheet:"))),
         (Handling::Booklet, lbl(tl!("Booklet"))),
+        (Handling::Poster, lbl(tl!("Poster"))),
         (Handling::Label, lbl(tl!("Label"))),
     ];
-    let name = lbl(tl!("Page Sizing & Handling"));
-    Param::custom("handling", name.clone(), move |ui, fields, _| {
-        let now = fields.text("handling").unwrap_or("size").to_owned();
-        let entries: Vec<Entry<String>> =
-            tabs.iter().map(|(h, text)| Entry::new(id_of(&HANDLING, *h).to_owned(), text.clone()).enabled(!area || *h == Handling::Size)).collect();
-        let shown = Segmented::new(name.clone(), Bind::given(now.clone()), &entries).show(ui);
-        if let Some(picked) = shown.value().cloned()
-            && picked != now
-        {
-            fields.set("handling", picked);
-        }
-        shown.response
-    })
-    .full_width()
+    if d.which == Which::Area {
+        return choice("handling", lbl(tl!("Layout")), options(&HANDLING, vec![modes[0].clone()]), "size");
+    }
+    choice("handling", lbl(tl!("Layout")), options(&HANDLING, modes), id_of(&HANDLING, d.handling))
 }
 
 /// The dialog's sections for this draft. `has_area` offers the selected area; `no_printers` says the spooler listed
@@ -167,7 +150,6 @@ pub(super) fn build(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, has_area:
     }
     sections.push(pages_section(d, sizes.len(), units, has_area));
     sections.push(sizing_section(d));
-    sections.push(PrintSection::new(lbl(tl!("Comments & Forms")), vec![content_row(d)]));
     sections.push(advanced_section(d));
     sections
 }
@@ -330,9 +312,9 @@ fn pages_section(d: &PrintDraft, count: usize, units: Unit, has_area: bool) -> P
     PrintSection::new(
         lbl(tl!("Pages to Print")),
         vec![
-            radio("which", lbl(tl!("Pages to Print")), options(&WHICH, which), id_of(&WHICH, d.which)),
+            choice("which", lbl(tl!("Range")), options(&WHICH, which), id_of(&WHICH, d.which)),
             // Typed text, not a from-to range: it reads page labels ("iii", "1-4").
-            Param::new("range", lbl(tl!("Pages")), ParamKind::text(d.range.clone())).hint(lbl(format!("1-{count}"))).enabled_when("which", "range"),
+            Param::new("range", lbl(tl!("Pages")), ParamKind::text(d.range.clone())).hint(lbl(format!("1-{count}"))).visible_when("which", "range"),
             choice("subset", row_label(tl!("More options:")), subset, id_of(&SUBSET, d.subset)),
             check("reverse", lbl(tl!("Reverse pages")), d.reverse),
         ],
@@ -342,7 +324,7 @@ fn pages_section(d: &PrintDraft, count: usize, units: Unit, has_area: bool) -> P
 fn sizing_section(d: &PrintDraft) -> PrintSection {
     let on = |tab: &'static str| move |p: Param| p.visible_when("handling", tab);
     let (size, poster, multiple, booklet, label) = (on("size"), on("poster"), on("multiple"), on("booklet"), on("label"));
-    let mut params = vec![handling_tabs(d)];
+    let mut params = vec![handling_control(d)];
 
     let sizing = vec![
         ("fit".to_owned(), lbl(tl!("Fit"))),
@@ -350,10 +332,10 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
         ("shrink".to_owned(), lbl(tl!("Shrink oversized pages"))),
         ("custom".to_owned(), row_label(tl!("Custom scale:"))),
     ];
-    params.push(size(radio("size", lbl(tl!("Size")), sizing, print::names::size_mode(d.size))));
+    params.push(size(choice("size", lbl(tl!("Scale")), sizing, print::names::size_mode(d.size))));
     let scale = (*CUSTOM_SCALE.start(), *CUSTOM_SCALE.end());
     params.push(size(
-        number("custom_scale", lbl(tl!("Custom scale")), scale, d.custom_scale, 1.0, 0, UnitKind::Percent).enabled_when("size", "custom"),
+        number("custom_scale", lbl(tl!("Custom scale")), scale, d.custom_scale, 1.0, 0, UnitKind::Percent).visible_when("size", "custom"),
     ));
 
     params.push(label(note(
@@ -419,7 +401,7 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
             (Orientation::Landscape, lbl(tl!("Landscape"))),
         ],
     );
-    params.push(radio("orientation", row_label(tl!("Orientation:")), orientation, id_of(&ORIENTATION, d.orientation)));
+    params.push(choice("orientation", row_label(tl!("Orientation:")), orientation, id_of(&ORIENTATION, d.orientation)));
     PrintSection::new(lbl(tl!("Page Sizing & Handling")), params)
 }
 
@@ -428,6 +410,7 @@ fn advanced_section(d: &PrintDraft) -> PrintSection {
     PrintSection::new(
         lbl(tl!("Advanced")),
         vec![
+            content_row(d),
             check("as_image", lbl(tl!("Print as image")), d.as_image),
             choice("dpi", row_label(tl!("Resolution:")), dpi, &(d.dpi.round() as u32).to_string()).enabled_when("as_image", true),
             note(
@@ -436,7 +419,7 @@ fn advanced_section(d: &PrintDraft) -> PrintSection {
             ),
         ],
     )
-    .folded(d.as_image)
+    .folded(d.as_image || d.content != Content::DocumentAndMarkups)
 }
 
 /// The values of every row the draft decides.

@@ -17,6 +17,7 @@ use crate::{PdfCraftApp, side_panels};
 pub(crate) mod doc_tabs;
 mod mode_bar;
 pub(crate) mod view_rail;
+pub(crate) use mode_bar::RibbonState;
 
 pub(crate) const HOME_ICON: &str = "home";
 
