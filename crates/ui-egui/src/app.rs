@@ -291,6 +291,7 @@ impl PdfCraftApp {
             dock_shown: Default::default(),
             command_states: Default::default(),
             rail_side: craft::behavior::DockSide::End,
+            compact_chrome: false,
             session: Session::new(),
             status_captions_lang: None,
             views: Vec::new(),
@@ -549,7 +550,6 @@ impl PdfCraftApp {
             pending_urls: Vec::new(),
             startup_superseded: false,
             startup_files: Vec::new(),
-            community_card_closed: false,
             embedded: false,
             pending_link: None,
             pending_window: None,
@@ -582,6 +582,13 @@ impl PdfCraftApp {
     /// Opens or closes the Tools panel in the dock, the one record of it (L-136).
     pub fn set_left_open(&mut self, open: bool) {
         side_panels::set_panel_visible(self, side_panels::PanelId::Tools, open);
+    }
+
+    /// Start the desktop viewer with a left navigation rail and the document area clear.
+    pub fn use_compact_workspace(&mut self) {
+        self.compact_chrome = true;
+        side_panels::prepare_compact_workspace(self);
+        self.right_panel_closed = true;
     }
 
     /// The app's root values for this frame: appearance mode, motion, interface scale and the

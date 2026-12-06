@@ -1067,6 +1067,9 @@ fn page_parts_of(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSessi
     if cx.tool == QuickTool::EditText && cx.can_modify {
         crate::object_ui::page_parts(&mut parts, session, cx.doc, cx.info, body.pages, geo);
     }
+    if cx.tool == QuickTool::MoveObjects && cx.can_modify {
+        crate::object_ui::movement_parts(&mut parts, session, cx.doc, cx.info, body.pages, geo);
+    }
     parts
 }
 
@@ -1465,7 +1468,12 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     if cx.preparing {
         crate::prepare::tool::show_overlays(ui, body.rect, body.view, session, cx.form, cx.info, body.pages, cx.rotation);
     }
-    if cx.editing_content {
+    if cx.tool == QuickTool::MoveObjects && cx.can_modify {
+        let geo = cx.geometry(body);
+        if let Some(edit) = crate::object_ui::object_controls(ui, body, session, cx.info, parts_out.press.as_slice(), geo) {
+            session.pending_edit = Some(edit);
+        }
+    } else if cx.editing_content {
         page_overlays::PageDraft::new(&session.content).show_at(ui, body.rect);
         let geo = cx.geometry(body);
         let added_hovered = match parts_out.hovered {
@@ -1760,7 +1768,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     } else {
         view.session.prepare.selected = None;
     }
-    view.session.objects.prepare(doc, tool == QuickTool::EditText && can_modify);
+    view.session.objects.prepare(doc, matches!(tool, QuickTool::EditText | QuickTool::MoveObjects) && can_modify);
     let scale = view.render_scale(ui.ctx().pixels_per_point());
     let session = &mut view.session;
     session.text_background.prepare(ui.ctx(), doc, session.line_editor.as_ref(), session.content.draft.as_ref(), scale);

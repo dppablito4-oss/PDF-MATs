@@ -231,6 +231,7 @@ pub(crate) fn tool_selects_text(tool: QuickTool, preparing: bool) -> bool {
         | QuickTool::Field(_)
         | QuickTool::AddText
         | QuickTool::EditText
+        | QuickTool::MoveObjects
         | QuickTool::Stamp(_)
         | QuickTool::CustomStamp(_)
         | QuickTool::Link
@@ -401,7 +402,7 @@ pub(crate) fn page_tool<'a>(
         QuickTool::AddText => {
             Arm::Area(Box::new(crate::tools::content_ui::AddTextTool::new(session, cx.doc, cx.pages, cx.text_style, cx.text_font_page)))
         }
-        QuickTool::EditText => {
+        QuickTool::EditText | QuickTool::MoveObjects => {
             Arm::Area(Box::new(EditTextTool::new(session, cx.doc, cx.info, cx.pages, press, cx.geometry()).button_held(cx.button_held)))
         }
         QuickTool::Stamp(kind) => {
@@ -576,6 +577,9 @@ pub(crate) fn edit_text_press(
     let Mods { cmd, ctrl, shift, .. } = press.mods;
     if (shift || cmd || ctrl) && crate::tools::object_ui::modified_press(session, doc, info, press, geo) {
         return None;
+    }
+    if tool == QuickTool::MoveObjects {
+        return crate::object_ui::movement_press(session, doc, info, press, geo);
     }
     match press.owner {
         Owner::Objects { index } => {

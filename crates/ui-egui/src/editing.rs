@@ -788,6 +788,9 @@ impl PdfCraftApp {
         }
         let Some((i, id)) = self.active_ids() else { return };
         let Some(doc) = self.session.get(id) else { return };
+        if !doc.allows_copying() {
+            return;
+        }
         let pages = self.views[i].target_pages();
         let n = doc.info.pages.len();
         if cut && pages.len() >= n {

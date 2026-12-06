@@ -388,8 +388,8 @@ fn control_button_focus_preserves_document_undo_redo_shortcuts() {
     let (mut h, c) = harness_pages(2);
     ok(&mut h, &c, "ui.focus", json!({"label": "Convert"}));
     ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
-    let tabs = ok(&mut h, &c, "ui.inspect", json!({"query": "All tools", "role": "Tab"}));
-    let id = tabs["widgets"][0]["id"].as_str().expect("the All tools mode tab");
+    let tabs = ok(&mut h, &c, "ui.inspect", json!({"query": "Home", "role": "Tab"}));
+    let id = tabs["widgets"][0]["id"].as_str().expect("the Home ribbon tab");
     ok(&mut h, &c, "ui.click", json!({"id": id}));
     assert!(h.ctx.egui_wants_keyboard_input());
     assert!(!h.ctx.text_edit_focused());
@@ -966,7 +966,7 @@ fn japanese_controls_and_search_keep_command_ids() {
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["documents"][0]["name"], "doc.pdf");
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "en" }));
     h.run_steps(2);
-    click_tab(&mut h, &c, "All tools");
+    click_tab(&mut h, &c, "Home");
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["mode"], "AllTools");
 }
 
@@ -1336,16 +1336,162 @@ fn a_docked_toolbar_opens_the_editor_from_its_gear() {
 }
 
 #[test]
-fn the_ribbon_sits_below_the_menu_and_the_view_controls_stay_aligned() {
+fn the_ribbon_sits_below_the_menu_and_keeps_navigation_in_one_rail() {
     use egui::accesskit::Role;
-    let (h, _) = harness();
-    let midpoint = |role, name| h.get_by_role_and_label(role, name).rect().center();
-    let menu = midpoint(Role::MenuItem, "File");
-    let mode = midpoint(Role::Tab, "All tools");
+    let (mut h, _) = harness();
+    let menu = h.get_by_role_and_label(Role::MenuItem, "File").rect().center();
+    let mode = h.get_by_role_and_label(Role::Tab, "Home").rect().center();
     assert!(mode.y > menu.y, "the ribbon tabs have their own row below the menu: {menu:?}, {mode:?}");
-    let pages = midpoint(Role::Button, "Page thumbnails");
-    let zoom = midpoint(Role::Button, "Zoom in");
+    let pages = h.get_by_role_and_label(Role::Button, "Page thumbnails").rect();
+    let zoom = h.get_by_role_and_label(Role::Button, "Zoom in").rect().center();
+    // The expanded ribbon leaves less vertical room. The scroll bar can take width from the
+    // panel icons, but the navigation buttons must still be in the same rail.
+    assert!(pages.x_range().contains(zoom.x), "the view controls remain in the panel rail: {pages:?}, {zoom:?}");
+
+    h.get_by_role_and_label(Role::Button, "Collapse · Tools").click();
+    h.run_steps(4);
+    let pages = h.get_by_role_and_label(Role::Button, "Page thumbnails").rect().center();
+    let zoom = h.get_by_role_and_label(Role::Button, "Zoom in").rect().center();
     assert!((pages.x - zoom.x).abs() <= 1.0, "the view controls align with the panel icons: {pages:?}, {zoom:?}");
+}
+
+#[test]
+fn the_compact_workspace_keeps_the_canvas_clear_until_a_panel_is_opened() {
+    use egui::accesskit::Role;
+    let mut app = new_app();
+    app.use_compact_workspace();
+    let (mut h, c) = harness_on(app, 3, 1100.0, 1.0);
+    let rail = h.get_by_role_and_label(Role::Button, "Page thumbnails").rect().center();
+    let page_field = h.get_by_role_and_label(Role::TextInput, "Current page").rect().center();
+    let ribbon = h.get_by_role_and_label(Role::Tab, "Home").rect().center();
+    h.get_by_role_and_label(Role::MenuItem, "Menu");
+    assert!(h.query_by_role_and_label(Role::MenuItem, "File").is_none());
+    assert!(rail.x < 550.0 && ribbon.y < rail.y && rail.y < page_field.y, "ribbon above, thumbnails to the left, page field below");
+    assert!(h.query_by_role_and_label(Role::Button, "Preferences…").is_none());
+    assert!(h.query_by_role_and_label(Role::Button, "Edit toolbar").is_none());
+    assert!(h.query_by_role_and_label(Role::Button, "Comments").is_none());
+    assert!(!h.state().left_open());
+
+    h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
+    h.run_steps(4);
+    let second = h.get_by_label("Page 2").rect().center();
+    ok(&mut h, &c, "ui.click", json!({"x": second.x, "y": second.y}));
+    h.run_steps(4);
+    assert_eq!(h.state().views[0].current(), 1, "thumbnail at {second:?}; canvas {:?}", h.state().views[0].viewport_rect());
+    let first = h.get_by_label("Page 1").rect().center();
+    ok(&mut h, &c, "ui.click", json!({"x": first.x, "y": first.y, "modifiers": {"command": true}}));
+    h.run_steps(4);
+    assert!(h.state().views[0].target_pages().contains(&0));
+    h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Page 2").is_none());
+
+    h.get_by_role_and_label(Role::Button, "Next page").click();
+    h.run_steps(4);
+    assert_eq!(h.state().views[0].current(), 2);
+    click_tab(&mut h, &c, "Edit");
+    assert!(!h.state().left_open());
+    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::EditText);
+}
+
+#[test]
+fn compact_thumbnail_shortcuts_work_across_open_documents() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT as _;
+    let mut app = new_app();
+    app.use_compact_workspace();
+    let (mut h, c) = harness_on(app, 3, 1200.0, 1.0);
+    h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
+    h.run_steps(4);
+    let page = h.get_by_label("Page 2").rect();
+    ok(&mut h, &c, "ui.click", json!({"x": page.center().x, "y": page.center().y}));
+    h.run_steps(4);
+    assert!(h.query_by_label("Thumbnail size").is_none());
+    let before = h.state().views[0].thumbnail_zoom();
+    h.hover_at(page.center());
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 1.0),
+        modifiers: egui::Modifiers::COMMAND,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+    });
+    h.run_steps(4);
+    assert!(h.state().views[0].thumbnail_zoom() > before, "Ctrl+wheel enlarges only the thumbnails");
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::C);
+    h.run_steps(4);
+    assert!(!h.get_by_role_and_label(Role::Button, "Paste pages").accesskit_node().is_disabled());
+    h.get_by_role_and_label(Role::Button, "Paste pages").click();
+    h.run_steps(4);
+    assert_eq!(page_texts(h.state()), ["Page 1", "Page 2", "Page 2", "Page 3"]);
+
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "other.pdf", None, fixture(1)).unwrap();
+    h.run_steps(4);
+    let first = h.get_by_label("Page 1").rect().center();
+    ok(&mut h, &c, "ui.click", json!({"x": first.x, "y": first.y}));
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::V);
+    h.run_steps(5);
+    let target = h.state().session.get(h.state().views[1].id).unwrap();
+    assert_eq!(target.info.pages.len(), 2);
+}
+
+#[test]
+fn moving_an_object_from_the_edit_ribbon_supports_undo_and_redo() {
+    use egui::accesskit::Role;
+    let mut app = new_app();
+    app.use_compact_workspace();
+    let (mut h, c) = harness_on(app, 1, 1200.0, 1.0);
+    let left = |app: &PdfCraftApp| app.session.get(app.views[0].id).unwrap().editable_objects(0).unwrap()[0].rect[0];
+    let before = left(h.state());
+    click_tab(&mut h, &c, "Edit");
+    h.get_by_role_and_label(Role::Button, "Move objects").click();
+    ok(&mut h, &c, "ui.set", json!({"key":"zoom","value":"100"}));
+    h.run_steps(4);
+    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::MoveObjects);
+    let app = h.state();
+    let view = &app.views[0];
+    let doc = app.session.get(view.id).unwrap();
+    let page = &doc.info.pages[0];
+    let xf = pdfcraft_ui_egui::canvas::PageXform { rect: view.page_screen_rect(0).unwrap(), rot: 0, pw: page.width, ph: page.height };
+    let start = xf.user_rect_f64(&doc.info, 0, doc.editable_objects(0).unwrap()[0].rect).center();
+    assert!(
+        view.viewport_rect().contains(start),
+        "object at {start:?}, viewport {:?}, page {:?}, object {:?}",
+        view.viewport_rect(),
+        xf.rect,
+        doc.editable_objects(0).unwrap()[0].rect
+    );
+    drag(&mut h, &c, json!([start.x, start.y]), json!([start.x + 40.0, start.y]), 6, &[], "left");
+    h.run_steps(4);
+    let moved = left(h.state());
+    assert!(moved > before);
+    h.get_by_role_and_label(Role::Button, "Undo").click();
+    h.run_steps(4);
+    assert_eq!(left(h.state()), before);
+    h.get_by_role_and_label(Role::Button, "Redo").click();
+    h.run_steps(4);
+    assert_eq!(left(h.state()), moved);
+}
+
+#[test]
+fn spanish_organize_ribbon_duplicates_the_current_page() {
+    use egui::accesskit::Role;
+    if crate::support::skip_without_catalogs("spanish_organize_ribbon_duplicates_the_current_page") {
+        return;
+    }
+    let (mut h, c) = harness_pages(2);
+    ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "es" }));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Tab, "Inicio");
+    click_tab(&mut h, &c, "Organizar");
+    h.get_by_role_and_label(Role::Button, "Duplicar páginas").click();
+    h.run_steps(3);
+    let app = h.state();
+    let doc = app.session.get(app.views[0].id).expect("the active document");
+    assert_eq!(doc.info.pages.len(), 3);
 }
 
 #[test]

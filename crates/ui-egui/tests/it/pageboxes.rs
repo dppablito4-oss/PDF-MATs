@@ -76,6 +76,41 @@ fn the_crop_tool_crops_to_the_dragged_rectangle_then_returns_to_select() {
 }
 
 #[test]
+fn dragging_a_preview_edge_recovers_area_before_applying_the_crop() {
+    let mut h = harness();
+    assert!(h.execute("page.crop"));
+    h.run_steps(3);
+    drag_middle_half(&mut h);
+    let (_, preview, _) = preview_rects(&h);
+    let scale = (preview.width() / 300.0).min(preview.height() / 400.0);
+    let edge = egui::pos2(preview.center().x - 75.0 * scale, preview.center().y);
+    drag(&mut h, edge, edge - egui::vec2(25.0 * scale, 0.0));
+    assert_eq!(size(&h, 0), (300.0, 400.0));
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(4);
+    let (width, height) = size(&h, 0);
+    assert!(width > 165.0 && (height - 200.0).abs() < 2.0, "{width}×{height}");
+    h.execute("edit.undo");
+    h.run_steps(4);
+    assert_eq!(size(&h, 0), (300.0, 400.0));
+}
+
+#[test]
+fn page_boxes_range_is_translated_in_spanish() {
+    if crate::support::skip_without_catalogs("page_boxes_range_is_translated_in_spanish") {
+        return;
+    }
+    let mut h = harness();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_option(&ctx, "language", "es").unwrap();
+    h.run_steps(3);
+    assert!(h.execute("page.boxes"));
+    h.run_steps(5);
+    h.get_by_label("Página actual (1)");
+    h.get_by_label("de 2");
+}
+
+#[test]
 fn quick_toolbar_crop_is_hidden_on_home_and_in_read_mode() {
     let mut h = harness();
     h.execute("view.read_mode");

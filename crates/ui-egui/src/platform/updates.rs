@@ -12,9 +12,6 @@ use craft::update::updater::{Action, Status};
 
 use crate::PdfCraftApp;
 
-/// Where every PdfCraft release is listed.
-pub const RELEASES_PAGE: &str = "https://github.com/storytold/pdfcraft/releases";
-
 impl PdfCraftApp {
     /// Whether the app asks for a newer release on its first frame (off until the desktop app turns it on).
     #[cfg(not(target_arch = "wasm32"))]
@@ -28,7 +25,7 @@ impl PdfCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         self.updater.check_now();
         #[cfg(target_arch = "wasm32")]
-        self.open_url(RELEASES_PAGE);
+        self.open_url(&format!("{}/releases", pdfcraft_engine::links::PROJECT_URL));
     }
 
     /// One frame of the update flow, before the dialog host runs: starts the checks, drives the
@@ -121,7 +118,7 @@ impl PdfCraftApp {
             CheckChoice::Update => {
                 self.updater.request_install(clean);
             }
-            CheckChoice::Download => self.open_url(RELEASES_PAGE),
+            CheckChoice::Download => self.open_url(&crate::UPDATE_APP.releases_url()),
             CheckChoice::RestartToUpdate if clean => self.updater.restart_to_update(),
             CheckChoice::RestartToUpdate => {
                 self.updater.dismiss_status();

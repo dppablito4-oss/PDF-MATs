@@ -91,7 +91,7 @@ impl AgentsPart {
     fn show(&mut self, ui: &mut Ui) -> bool {
         if !self.mcp_flag {
             craft::ui::display::Text::new(tl!(
-                "Agents use PdfCraft without a window. The ArtCraft Launcher's Settings › AI agents switch lets them into the open window once the suite's AI-MCP flag is on."
+                "Agents use PdfCraft without a window by default. To allow access to the open window, enable AI agents for PdfCraft in the launcher settings."
             ))
             .shade(craft::ui::display::Shade::Muted)
             .show(ui);
@@ -525,7 +525,7 @@ impl PreferencesModel for Prefs<'_> {
         ];
         #[cfg(not(target_arch = "wasm32"))]
         if self.agents.is_some() {
-            let keywords = "agents AI MCP ArtCraft Launcher control port folders";
+            let keywords = "agents AI MCP launcher control port folders";
             pages.push(PageSpec::custom(crate::agents::PAGE, tl!(crate::agents::PAGE_TITLE)).keywords(keywords));
         }
         pages

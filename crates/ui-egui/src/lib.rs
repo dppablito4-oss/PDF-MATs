@@ -15,6 +15,8 @@
 pub const UPDATE_APP: craft::update::app::App = craft::update::app::App {
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.pdfcraft.png")),
     accent: Some([0xb7, 0x02, 0x28]),
+    repo: "dppablito4-oss/PDF-MATs",
+    developer: "PDF-MATs",
     ..craft::update::suite::PDFCRAFT
 };
 
@@ -264,6 +266,7 @@ pub struct PdfCraftApp {
     pub(crate) dock_shown: craft::ui::contract::Tracked<std::collections::BTreeSet<craft::ui::docking::PanelKey>>,
     /// The side the rail of panel buttons sits on.
     pub rail_side: craft::behavior::DockSide,
+    pub(crate) compact_chrome: bool,
     pub session: Session,
     /// The interface language signature status captions were last drawn in.
     pub(crate) status_captions_lang: Option<i18n::Lang>,
@@ -810,9 +813,7 @@ pub struct PdfCraftApp {
     /// host's file), held while a prompt, dialog or open is under way so that they don't take its
     /// place.
     pub(crate) startup_files: Vec<(String, std::sync::Arc<[u8]>)>,
-    /// The home screen's community card was closed; it comes back next launch (not remembered).
-    pub community_card_closed: bool,
-    /// Embedded mode (web iframe with `?embedded`): hides external community links (#2490).
+    /// Embedded mode (web iframe with `?embedded`): hides the external link in About.
     pub embedded: bool,
     /// A document asked to open this address; the user hasn't answered yet (#90, #91).
     pub pending_link: Option<PendingLink>,

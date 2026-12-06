@@ -2083,9 +2083,9 @@ fn switching_modes_keeps_the_current_page_at_fixed_zoom() {
     h.state_mut().views[0].go_to_page(5);
     h.run_steps(8);
     assert_eq!(h.state().views[0].current(), 5);
-    h.get_by_label("All tools").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Home").click();
     h.run_steps(8);
-    assert_eq!(h.state().views[0].current(), 5, "switching to All tools should keep the current page");
+    assert_eq!(h.state().views[0].current(), 5, "switching to Home should keep the current page");
     let ctx_h = h.ctx.clone();
     h.state_mut().open_bytes(&ctx_h, "other.pdf", None, other).unwrap();
     h.set_option("zoom", "100").unwrap();

@@ -18,10 +18,15 @@ enum RibbonPage {
     #[default]
     Home,
     Edit,
-    Sign,
     Pages,
-    Scan,
+    Comments,
+    View,
     Convert,
+    Forms,
+    Protect,
+    Sign,
+    Scan,
+    Accessibility,
     Print,
 }
 
@@ -43,9 +48,6 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     } else if !hidden.toolbar {
         quick_actions(app, ui);
     }
-    if !hidden.toolbar {
-        show_ribbon(app, ui);
-    }
     if app.palette_open {
         let ctx = ui.ctx().clone();
         let entries = palette_entries(app, &ctx);
@@ -54,18 +56,22 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 }
 
 fn quick_actions(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    if app.compact_chrome {
+        IconButton::command(IconId::new("undo"), "edit.undo").show(ui);
+        IconButton::command(IconId::new("redo"), "edit.redo").show(ui);
+        IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
+        ribbon_toggle(app, ui);
+        return;
+    }
     let wide = ui.available_width() >= 360.0;
-    Bar::new(tl!("Toolbar"), BarKind::Tool)
+    Bar::new(tl!("Toolbars"), BarKind::Tool)
         .trailing(|ui, _| {
             if wide {
                 CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
             } else {
                 IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
             }
-            let (icon, label) = if app.ribbon.collapsed { ("chevron_down", tl!("Expand ribbon")) } else { ("chevron_up", tl!("Collapse ribbon")) };
-            if IconButton::new(IconId::new(icon)).label(label).tooltip(label).show(ui).clicked() {
-                app.ribbon.collapsed = !app.ribbon.collapsed;
-            }
+            ribbon_toggle(app, ui);
         })
         .show(ui, |ui, _| {
             if wide {
@@ -75,32 +81,47 @@ fn quick_actions(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         });
 }
 
-fn show_ribbon(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+fn ribbon_toggle(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let (icon, label) = if app.ribbon.collapsed { ("chevron_down", tl!("Expand")) } else { ("chevron_up", tl!("Collapse")) };
+    let label = format!("{label} · {}", tl!("Tools"));
+    if IconButton::new(IconId::new(icon)).label(label.clone()).tooltip(label).show(ui).clicked() {
+        app.ribbon.collapsed = !app.ribbon.collapsed;
+    }
+}
+
+pub(super) fn show_ribbon(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let tabs = [
-        RibbonTab::new(Some(RibbonPage::Home), tl!("All tools")),
+        RibbonTab::new(Some(RibbonPage::Home), tl!("Home")),
         RibbonTab::new(Some(RibbonPage::Edit), tl!("Edit")),
-        RibbonTab::new(Some(RibbonPage::Convert), tl!("Convert")),
-        RibbonTab::new(Some(RibbonPage::Sign), tl!("E-Sign")),
-        RibbonTab::new(Some(RibbonPage::Pages), tl!("Pages")),
-        RibbonTab::new(Some(RibbonPage::Scan), tl!("Scan & OCR")),
+        RibbonTab::new(Some(RibbonPage::Pages), tl!("Organize")),
         RibbonTab::new(Some(RibbonPage::Print), tl!("Printing")),
+        RibbonTab::new(Some(RibbonPage::Comments), tl!("Comments")),
+        RibbonTab::new(Some(RibbonPage::View), tl!("View")),
+        RibbonTab::new(Some(RibbonPage::Convert), tl!("Convert")),
+        RibbonTab::new(Some(RibbonPage::Forms), tl!("Forms")),
+        RibbonTab::new(Some(RibbonPage::Protect), tl!("Protect")),
+        RibbonTab::new(Some(RibbonPage::Sign), tl!("Sign")),
+        RibbonTab::new(Some(RibbonPage::Scan), tl!("Scan & OCR")),
+        RibbonTab::new(Some(RibbonPage::Accessibility), tl!("Accessibility")),
     ];
     let page = app.ribbon.page;
     let selected = match page {
-        RibbonPage::Pages | RibbonPage::Scan | RibbonPage::Print => Some(page),
-        _ if app.left_open() => match app.mode {
+        _ if app.compact_chrome => Some(page),
+        RibbonPage::Home | RibbonPage::Edit | RibbonPage::Convert | RibbonPage::Sign if app.left_open() => match app.mode {
             Mode::AllTools => Some(RibbonPage::Home),
             Mode::Edit => Some(RibbonPage::Edit),
             Mode::Convert => Some(RibbonPage::Convert),
             Mode::Sign => Some(RibbonPage::Sign),
             Mode::Read => None,
         },
-        _ => None,
+        RibbonPage::Home | RibbonPage::Edit | RibbonPage::Convert | RibbonPage::Sign => None,
+        _ => Some(page),
     };
+    let look = if app.compact_chrome { RibbonLook::new(18, 14).tabs(2).row(19).body() } else { RibbonLook::new(24, 16).tabs(2).body() };
     let out = Ribbon::new(tl!("Tools"), &tabs, Bind::given(selected))
-        .look(RibbonLook::new(24, 16).tabs(2).body())
+        .look(look)
         .minimised(Bind::bound(&mut app.ribbon.collapsed))
-        .show(ui, |row, tab| show_commands(row, &tab.unwrap_or(page)));
+        .show(ui, |row, tab| show_commands(row, tab.unwrap_or(page), app.compact_chrome));
 
     let picked = out.picked.flatten().or(out.shown.flatten().filter(|tab| Some(*tab) != selected));
     if let Some(tab) = picked {
@@ -110,7 +131,7 @@ fn show_ribbon(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             RibbonPage::Edit => Some(Mode::Edit),
             RibbonPage::Convert => Some(Mode::Convert),
             RibbonPage::Sign => Some(Mode::Sign),
-            RibbonPage::Pages | RibbonPage::Scan | RibbonPage::Print => None,
+            _ => None,
         };
         if let Some(mode) = mode {
             app.switch_mode(ui.ctx(), mode, true);
@@ -119,132 +140,227 @@ fn show_ribbon(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-fn show_commands(row: &mut RibbonRow<'_>, page: &RibbonPage) {
+fn show_commands(row: &mut RibbonRow<'_>, page: RibbonPage, compact: bool) {
     match page {
         RibbonPage::Home => {
+            group(row, "file", "File", "folder_open", &[("file.open", "Open"), ("file.save", "Save"), ("print.dialog", "Print")]);
             group(
                 row,
-                "file",
-                tl!("File"),
-                "folder_open",
-                &[("file.open", "folder_open", tl!("Open")), ("file.save", "save", tl!("Save")), ("print.dialog", "printer", tl!("Print"))],
+                "pointer",
+                "Tools",
+                "hand",
+                &[("view.hand_tool", "Hand"), ("view.select_tool", "Select"), ("edit.snapshot", "Take a snapshot")],
             );
             group(
                 row,
                 "reading",
-                tl!("View"),
+                "View",
                 "book-open",
-                &[
-                    ("edit.find", "search", tl!("Find…")),
-                    ("view.zoom.page_level", "maximize_2", tl!("Fit to page")),
-                    ("view.zoom.fit_width", "move-horizontal", tl!("Fit to width")),
-                ],
-            );
-            group(
-                row,
-                "panels",
-                tl!("Workspace"),
-                "panel-left",
-                &[("view.tools_pane", "panel-left", tl!("Tools")), ("view.side_panel", "panel-right", tl!("Panels"))],
+                &[("edit.find", "Find…"), ("view.zoom.page_level", "Zoom to page level"), ("view.zoom.fit_width", "Fit to width")],
             );
         }
         RibbonPage::Edit => {
             group(
                 row,
-                "editing",
-                tl!("Edit"),
-                "type",
-                &[("edit.text", "type", tl!("Add text")), ("edit.undo", "undo", tl!("Undo")), ("edit.redo", "redo", tl!("Redo"))],
+                "content",
+                "Edit",
+                "text-cursor-input",
+                &[
+                    ("edit.edit_text", "Edit text & images"),
+                    ("edit.move_objects", "Move objects"),
+                    ("edit.text", "Add text"),
+                    ("edit.image", "Add image…"),
+                    ("edit.link", "Add or edit links"),
+                ],
             );
-            group(
-                row,
-                "review",
-                tl!("Comments"),
-                "message-square-text",
-                &[("comment.highlight", "highlighter", tl!("Highlight text")), ("comment.note", "sticky-note", tl!("Add a sticky note"))],
-            );
-        }
-        RibbonPage::Sign => {
-            group(
-                row,
-                "fill",
-                tl!("Fill & Sign"),
-                "signature",
-                &[("sign.fill.signature", "signature", tl!("Sign")), ("sign.fill.text", "type", tl!("Fill & Sign: add text"))],
-            );
-            group(
-                row,
-                "certificate",
-                tl!("Certificates"),
-                "badge-check",
-                &[("sign.digital", "badge-check", tl!("Digitally sign")), ("sign.panel", "signature", tl!("Signatures panel"))],
-            );
+            if compact {
+                row.group(RibbonGroup::new("layers", tl!("Layers"), IconId::new("layers").into()), |ui| {
+                    let command = CommandRef::with_params("view.panel", serde_json::json!({"panel":"layers"}));
+                    Button::command(command).icon(IconId::new("layers")).label(tl!("Layers")).arrangement(Arrangement::Stacked).show(ui);
+                });
+            }
+            if compact {
+                group(row, "replace", "Edit", "search", &[("edit.replace", "Replace…")]);
+            } else {
+                group(row, "history", "History", "undo", &[("edit.undo", "Undo"), ("edit.redo", "Redo"), ("edit.replace", "Replace…")]);
+            }
         }
         RibbonPage::Pages => {
             group(
                 row,
-                "organize",
-                tl!("Organize pages"),
+                "order",
+                "Pages",
                 "layout_grid",
                 &[
-                    ("page.organize", "layout_grid", tl!("Organize pages")),
-                    ("page.rotate_dialog", "rotate_cw", tl!("Rotate pages…")),
-                    ("page.extract", "file-output", tl!("Extract pages…")),
+                    ("page.organize", "Organize pages"),
+                    ("page.insert", "Insert pages"),
+                    ("page.duplicate", "Duplicate pages"),
+                    ("page.delete", "Delete pages"),
                 ],
             );
             group(
                 row,
                 "assembly",
-                tl!("Combine"),
+                "Combine",
                 "files",
-                &[("page.insert", "file-input", tl!("Insert pages")), ("page.combine", "files", tl!("Combine files…"))],
+                &[
+                    ("page.extract", "Extract pages…"),
+                    ("page.split", "Split document…"),
+                    ("page.replace", "Replace pages…"),
+                    ("page.combine", "Combine files…"),
+                ],
             );
-        }
-        RibbonPage::Scan => {
             group(
                 row,
+                "format",
+                "Format",
+                "crop",
+                &[("page.rotate_dialog", "Rotate pages…"), ("page.crop", "Crop pages"), ("page.boxes", "Set page boxes…")],
+            );
+            group(
+                row,
+                "marks",
+                "Document",
+                "heading",
+                &[("edit.watermark", "Add watermark…"), ("edit.header_footer", "Add header & footer…"), ("page.number", "Number pages…")],
+            );
+        }
+        RibbonPage::Comments => {
+            group(
+                row,
+                "markup",
+                "Text",
+                "highlighter",
+                &[("comment.highlight", "Highlight text"), ("comment.underline", "Underline text"), ("comment.strikeout", "Strikethrough text")],
+            );
+            group(
+                row,
+                "notes",
+                "Comments",
+                "sticky-note",
+                &[("comment.note", "Add a sticky note"), ("comment.freetext", "Add a text box"), ("comment.ink", "Draw freehand")],
+            );
+            group(row, "review", "Review", "message-square-text", &[("comment.stamp", "Add a stamp"), ("comment.list", "Comments panel")]);
+        }
+        RibbonPage::View => {
+            group(
+                row,
+                "display",
+                "Page display",
+                "columns-2",
+                &[
+                    ("view.layout.single", "Single page"),
+                    ("view.layout.two_up", "Two-page view"),
+                    ("view.continuous", "Continuous scrolling"),
+                    ("view.rotate.cw", "Rotate view clockwise"),
+                ],
+            );
+            group(
+                row,
+                "zoom",
+                "Zoom",
                 "scan",
-                tl!("Scan & OCR"),
-                "scan-text",
-                &[("ocr.recognize", "scan-text", tl!("Recognize text…")), ("ocr.enhance", "sparkles", tl!("Enhance scanned file"))],
+                &[("view.zoom.actual_size", "Actual size"), ("view.zoom.page_level", "Zoom to page level"), ("view.zoom.fit_width", "Fit to width")],
+            );
+            group(
+                row,
+                "panels",
+                "Tools",
+                "panel-left",
+                &[("view.tools_pane", "Tools"), ("view.side_panel", "Panels"), ("view.full_screen", "Full screen mode")],
             );
         }
         RibbonPage::Convert => {
             group(
                 row,
-                "convert",
-                tl!("Convert"),
+                "create",
+                "Create",
+                "file-input",
+                &[("create.images", "Create PDF from images…"), ("create.multiple", "Create PDF from multiple files…")],
+            );
+            group(
+                row,
+                "export",
+                "Export",
                 "file-output",
+                &[("export.image", "Export to image…"), ("export.docx", "Export to Word…"), ("export.text", "Export to text…")],
+            );
+            group(row, "size", "File", "file-minus", &[("optimize.reduce", "Reduce file size")]);
+        }
+        RibbonPage::Forms => {
+            group(
+                row,
+                "prepare",
+                "Forms",
+                "text-cursor-input",
                 &[
-                    ("create.images", "file-input", tl!("Create PDF from images…")),
-                    ("export.image", "image", tl!("Export to image…")),
-                    ("optimize.reduce", "file-minus", tl!("Reduce file size")),
+                    ("form.prepare", "Prepare a form"),
+                    ("form.detect", "Detect form fields"),
+                    ("form.add.text", "Add a text field"),
+                    ("form.add.checkbox", "Add a checkbox"),
+                ],
+            );
+            group(
+                row,
+                "data",
+                "Data",
+                "file-output",
+                &[("form.import_data", "Import form data…"), ("form.export_data", "Export form data…"), ("form.clear", "Clear form")],
+            );
+        }
+        RibbonPage::Protect => {
+            group(
+                row,
+                "security",
+                "Security",
+                "lock",
+                &[
+                    ("protect.password", "Protect using password…"),
+                    ("protect.properties", "Security properties…"),
+                    ("protect.remove", "Remove security"),
+                ],
+            );
+            group(row, "privacy", "Privacy", "eye_off", &[("protect.remove_hidden", "Remove hidden information…")]);
+        }
+        RibbonPage::Sign => {
+            group(row, "fill", "Fill & Sign", "signature", &[("sign.fill.signature", "Sign"), ("sign.fill.text", "Fill & Sign: add text")]);
+            group(row, "certificate", "Certificates", "badge-check", &[("sign.digital", "Digitally sign"), ("sign.panel", "Signatures panel")]);
+        }
+        RibbonPage::Scan => {
+            group(
+                row,
+                "scan",
+                "Scan & OCR",
+                "scan-text",
+                &[
+                    ("ocr.recognize", "Recognize text…"),
+                    ("ocr.enhance", "Enhance scanned file"),
+                    ("ocr.recognize_batch", "Recognize text in multiple files…"),
                 ],
             );
         }
+        RibbonPage::Accessibility => {
+            group(
+                row,
+                "accessibility",
+                "Accessibility",
+                "accessibility",
+                &[("a11y.check", "Check for accessibility…"), ("a11y.report", "Open accessibility report"), ("a11y.alt_text", "Add alternate text…")],
+            );
+        }
         RibbonPage::Print => {
-            group(
-                row,
-                "print",
-                tl!("Output"),
-                "printer",
-                &[("print.dialog", "printer", tl!("Print")), ("file.properties", "info", tl!("Document properties…"))],
-            );
-            group(
-                row,
-                "scale",
-                tl!("View"),
-                "scan",
-                &[("view.zoom.actual_size", "scan", tl!("Actual size")), ("view.zoom.page_level", "maximize_2", tl!("Fit to page"))],
-            );
+            group(row, "print", "Output", "printer", &[("print.dialog", "Print"), ("file.properties", "Document properties…")]);
+            group(row, "scale", "View", "scan", &[("view.zoom.actual_size", "Actual size"), ("view.zoom.page_level", "Zoom to page level")]);
         }
     }
 }
 
-fn group(row: &mut RibbonRow<'_>, key: &str, label: &'static str, icon: &'static str, commands: &[(&'static str, &'static str, &'static str)]) {
-    row.group(RibbonGroup::new(key, label, IconId::new(icon).into()), |ui| {
-        for &(command, icon, label) in commands {
-            Button::command(command).icon(IconId::new(icon)).label(label).arrangement(Arrangement::Stacked).show(ui);
+fn group(row: &mut RibbonRow<'_>, key: &str, label: &'static str, icon: &'static str, commands: &[(&'static str, &'static str)]) {
+    row.group(RibbonGroup::new(key, tl!(label), IconId::new(icon).into()), |ui| {
+        for &(id, label) in commands {
+            if let Some(command) = pdfcraft_engine::commands::command(id) {
+                Button::command(id).icon(IconId::new(command.icon)).label(tl!(label)).arrangement(Arrangement::Stacked).show(ui);
+            }
         }
     });
 }

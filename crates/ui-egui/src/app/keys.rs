@@ -1,6 +1,15 @@
 use super::{PdfCraftApp, QuickTool, RightPanel, object_ui, prepare};
 
 impl PdfCraftApp {
+    pub(crate) fn pages_have_focus(&self, ctx: &egui::Context) -> bool {
+        self.right() == Some(RightPanel::Pages)
+            && self
+                .active
+                .and_then(|i| self.views.get(i))
+                .and_then(|view| view.pages_focus_id)
+                .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)))
+    }
+
     /// The keys the app reads itself, after the runtime has fired the catalog's commands (V and H
     /// are the chords of `view.select_tool` and `view.hand_tool`; the held Space is the tool host's
     /// momentary Hand) and the tool host has taken its tools' keys.
@@ -43,11 +52,12 @@ impl PdfCraftApp {
         if self.views.get(i).is_none() {
             return;
         }
-        let pages_owns_keyboard =
-            self.right() == Some(RightPanel::Pages) && self.views[i].pages_focus_id.is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        let pages_owns_keyboard = self.pages_have_focus(ctx);
         let view = &self.views[i];
         // A paragraph or text box open for typing keeps ⌘A for its own text.
-        let edit_objects = self.quick_tool == QuickTool::EditText && view.session.line_editor.is_none() && view.session.content.draft.is_none();
+        let edit_objects = matches!(self.quick_tool, QuickTool::EditText | QuickTool::MoveObjects)
+            && view.session.line_editor.is_none()
+            && view.session.content.draft.is_none();
         if pages_owns_keyboard {
             self.views[i].select_all_pages();
         } else if let Some(doc) = self.session.get(view.id).filter(|d| edit_objects && d.allows_modification()) {

@@ -830,10 +830,10 @@ fn print_ribbon_opens_the_live_sheet_preview() {
     let mut h = harness();
     h.get_by_role_and_label(Role::Tab, "Printing").click();
     h.run_steps(6);
-    h.get_by_role_and_label(Role::Button, "Collapse ribbon").click();
+    h.get_by_role_and_label(Role::Button, "Collapse · Tools").click();
     h.run_steps(3);
     assert!(h.query_by_role_and_label(Role::Button, "Print").is_none());
-    h.get_by_role_and_label(Role::Button, "Expand ribbon").click();
+    h.get_by_role_and_label(Role::Button, "Expand · Tools").click();
     h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Print").click();
     h.run_steps(4);

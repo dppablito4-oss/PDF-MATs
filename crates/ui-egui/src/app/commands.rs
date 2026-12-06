@@ -81,7 +81,9 @@ impl PdfCraftApp {
     /// with the workspace as [`Self::enter_mode`] sets it.
     pub(crate) fn select_mode(&mut self, ctx: &egui::Context, mode: Mode) {
         self.enter_mode(ctx, mode);
-        self.reveal_tools();
+        if !self.compact_chrome {
+            self.reveal_tools();
+        }
         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
             view.organize = false;
         }
@@ -106,7 +108,7 @@ impl PdfCraftApp {
         }
         if mode == Mode::Edit {
             self.quick_tool = QuickTool::EditText;
-        } else if matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
+        } else if matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText | QuickTool::MoveObjects) {
             self.put_down_edit_text(ctx);
         }
         // Read mode hides the quick toolbar, so no other tool may stay active there. Opening a

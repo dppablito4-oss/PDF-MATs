@@ -479,6 +479,45 @@ pub(crate) fn page_parts(
     }
 }
 
+/// Register movable objects directly, without the editors' image and text handles.
+pub(crate) fn movement_parts(
+    out: &mut Vec<PagePart>,
+    session: &mut PageSession,
+    doc: &Document,
+    info: &DocInfo,
+    pages: &[PlacedPage],
+    geo: PageGeometry<'_>,
+) {
+    for placed in pages {
+        let page = placed.page;
+        let xf = geo.xform_of(placed);
+        let Ok(objects) = session.objects.inventory(doc, page) else { continue };
+        for kind in [ObjectKind::Image, ObjectKind::Text, ObjectKind::Added] {
+            out.extend(objects.iter().enumerate().filter(|(_, item)| item.target.kind == kind).filter_map(|(index, item)| {
+                let rect = screen(&xf, info, page, item).intersect(placed.rect);
+                (rect.is_positive())
+                    .then(|| PagePart::new(Owner::Objects { index }, page, HitShape::Rect(rect), PageLayer::Placed).cursor(CursorIcon::Move))
+            }));
+        }
+    }
+}
+
+pub(crate) fn movement_press(session: &mut PageSession, doc: &Document, info: &DocInfo, press: &PagePress, geo: PageGeometry<'_>) -> Option<Edit> {
+    let Owner::Objects { index } = press.owner else { return None };
+    if matches!(press.phase, PressPhase::Down { .. } | PressPhase::DragStart { .. } | PressPhase::Release { click: true, .. }) {
+        let object = session.objects.inventory(doc, press.page).ok()?.get(index)?.clone();
+        let selection = &mut session.objects;
+        if selection.page != Some(press.page) || !selection.selected.iter().any(|item| item.target == object.target) {
+            selection.clear();
+            selection.page = Some(press.page);
+            selection.selected.push(object);
+        }
+        leave_single(session);
+        session.pending_page = Some((press.page, None));
+    }
+    if session.objects.holds(press.page) { objects_press(session, doc, info, press, geo) } else { None }
+}
+
 /// A press of a part [`object_controls`] registered: the objects selected together, or the frame of
 /// the paragraph open for typing, which selects its box and moves it. The drag shows the move; the
 /// release past 3 points returns it as one edit, and one within 3 changes nothing.

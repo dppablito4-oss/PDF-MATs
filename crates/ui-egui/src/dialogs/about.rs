@@ -5,27 +5,28 @@ use craft::ui::patterns::form_dialogs::{AboutInfo, AboutLink, AboutTab, HostedAb
 
 use crate::PdfCraftApp;
 
-/// The app's name, version, licenses and links to the upstream project.
-fn info() -> AboutInfo {
+/// The app's name, version, licenses and source repository.
+fn info(embedded: bool) -> AboutInfo {
     let info = AboutInfo::new(
         "PdfCraft",
         tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),
         pdfcraft_engine::build_info::version(),
     )
     .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
-    info.links(pdfcraft_engine::links::LINKS.iter().enumerate().map(|(i, l)| {
-        let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };
-        AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))
-    }))
+    if embedded {
+        info
+    } else {
+        info.links([AboutLink::new(tl!("Source code on GitHub"), pdfcraft_engine::links::PROJECT_URL).icon(IconId::new("code-xml"))])
+    }
 }
 
 impl PdfCraftApp {
     /// Opens the About window on `tab` (Help ▸ About, `help.about`).
     pub(crate) fn open_about(&mut self, tab: AboutTab) {
-        crate::dialogs::host::open(self, HostedAbout::new(info(), crate::credits_data::credits()).tab(tab));
+        crate::dialogs::host::open(self, HostedAbout::new(info(self.embedded), crate::credits_data::credits()).tab(tab));
     }
 
-    /// Opens the link the user activated in the About window, the way the `help.*` link commands do.
+    /// Opens the source repository when the user activates the link in About.
     pub(crate) fn about_pass(&mut self, _ctx: &egui::Context) {
         let Some(url) = self.dialogs.get_mut::<HostedAbout>().and_then(HostedAbout::take_link) else {
             return;
@@ -37,12 +38,10 @@ impl PdfCraftApp {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn about_community_links_keep_their_icons_and_destinations() {
-        let info = super::info();
-        assert_eq!(info.links.len(), pdfcraft_engine::links::LINKS.len());
-        for (shown, expected) in info.links.iter().zip(pdfcraft_engine::links::LINKS) {
-            assert_eq!(shown.url, expected.url);
-            assert_eq!(shown.icon, Some(craft::behavior::IconId::new(expected.icon)));
-        }
+    fn about_links_to_this_projects_source_only() {
+        let info = super::info(false);
+        assert_eq!(info.links.len(), 1);
+        assert_eq!(info.links[0].url, pdfcraft_engine::links::PROJECT_URL);
+        assert_eq!(info.links[0].icon, Some(craft::behavior::IconId::new("code-xml")));
     }
 }

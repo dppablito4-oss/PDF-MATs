@@ -6,16 +6,20 @@
 use craft::pages::ui::{PageRangeChoices, PageRangeOptions};
 use craft::pages::{PageRange, PageScope};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Outcome as _, Show as _, ShowContainer as _};
 use craft::ui::dialog::dialog_id;
 use craft::ui::display::{Picture, PictureSize};
 use craft::ui::layout_components::Stack;
 use craft::ui::list::ThumbAspect;
 use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, NumberUnit, Param, ParamDialog, ParamKind};
 use craft::ui::primitives::StrokeWidth;
-use craft::ui::runtime::env::{Env, UnitKind};
+use craft::ui::primitives::textures::{
+    CachedTexture, LoadFailure, LoadedPicture, Revision, TextureState, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails,
+};
+use craft::ui::runtime::env::{Env, UnitKind, WordsOverride, with_env};
 use egui::{CornerRadius, Rect, Stroke, pos2, vec2};
 use pdfcraft_engine::{BoxSpec, DocId, Edit, PageBox};
+use std::sync::Arc;
 
 use crate::PdfCraftApp;
 use crate::units::Unit;
@@ -160,29 +164,122 @@ fn margins_of(f: &DialogFields) -> [f64; 4] {
     MARGIN_KEYS.map(|k| f.number(k).unwrap_or(0.0).max(0.0))
 }
 
-/// Draws the media box and the new box inside it, to scale. The media box is in user space and the
-/// margins in physical points, so they are drawn divided by the page's `/UserUnit`, `page_unit`.
-fn paint_preview(cx: &craft::ui::primitives::ContentPainterCx<'_>, rect: Rect, media: [f64; 4], margins: [f64; 4], page_unit: f64) {
+fn fitted_page(rect: Rect, media: [f64; 4]) -> (Rect, f32) {
     let (w, h) = ((media[2] - media[0]).max(1.0), (media[3] - media[1]).max(1.0));
     let s = (rect.width() / w as f32).min(rect.height() / h as f32);
-    let page = Rect::from_center_size(rect.center(), vec2(w as f32 * s, h as f32 * s));
-    // The page is paper: white, whatever the theme.
+    (Rect::from_center_size(rect.center(), vec2(w as f32 * s, h as f32 * s)), s)
+}
+
+fn crop_frame(page: Rect, margins: [f64; 4], points_per_pixel: f64) -> Rect {
+    let [l, bo, ri, to] = margins.map(|v| (v / points_per_pixel) as f32);
+    Rect::from_min_max(pos2(page.left() + l, page.top() + to), pos2(page.right() - ri, page.bottom() - bo))
+}
+
+/// Render the full sheet in a separate copy so the preview can also reveal content outside an old crop.
+#[derive(Clone)]
+struct CropPicture {
+    key: (DocId, u64, usize),
+    bytes: Arc<Vec<u8>>,
+    config: pdfcraft_render::RenderConfig,
+    media: [f64; 4],
+    unit: f64,
+}
+
+impl ThumbSource<usize> for CropPicture {
+    fn revision(&self, _: &usize, request: &ThumbRequest) -> Revision {
+        Revision::of(&(self.key, request.side, &*self.config.layers, self.config.hide_comments, &*self.config.annotations))
+    }
+
+    fn render(&self, page: &usize, request: &ThumbRequest) -> ThumbRender {
+        let (source, page, side) = (self.clone(), *page, request.side);
+        ThumbRender::Later(Box::new(move |cancel| {
+            if cancel.is_cancelled() {
+                return Err(LoadFailure::Missing);
+            }
+            let mut cos = pdfcraft_cos::Document::open_with_password(source.bytes, source.config.password.as_deref())
+                .map_err(|e| LoadFailure::Message(e.to_string()))?;
+            let object = pdfcraft_model::pages(&cos).get(page).map(|p| p.obj).ok_or(LoadFailure::Missing)?;
+            let media = pdfcraft_cos::Object::Array(source.media.into_iter().map(pdfcraft_cos::Object::Real).collect());
+            cos.update_dict(object, |dict| {
+                dict.set(b"CropBox".to_vec(), media);
+                dict.set(b"Rotate".to_vec(), 0);
+            })
+            .map_err(|e| LoadFailure::Message(e.to_string()))?;
+            let bytes = pdfcraft_cos::write_full(&cos, &Default::default()).map_err(|e| LoadFailure::Message(e.to_string()))?;
+            let [x0, y0, x1, y1] = source.media;
+            let scale = f64::from(side) / ((x1 - x0).max(y1 - y0) * source.unit).max(1.0);
+            let mut renderer = pdfcraft_render::PageRenderer::new(Arc::new(bytes), source.config.on_screen());
+            let out = renderer.render(pdfcraft_render::RenderRequest { page, scale: scale as f32, ..Default::default() });
+            if let Some(error) = out.error {
+                return Err(LoadFailure::Message(error));
+            }
+            if out.width == 0 || out.height == 0 {
+                return Err(LoadFailure::Unreadable);
+            }
+            Ok(LoadedPicture::Image(crate::canvas::texture_image([out.width as usize, out.height as usize], out.rgba)))
+        }))
+    }
+}
+
+fn paint_preview(cx: &craft::ui::primitives::ContentPainterCx<'_>, page: Rect, inner: Rect, texture: Option<&CachedTexture>) {
     cx.painter.rect_filled(page, CornerRadius::ZERO, egui::Color32::WHITE);
+    if let Some(texture) = texture {
+        cx.painter.image(texture.id, page, texture.uv(), egui::Color32::WHITE);
+    }
     cx.painter.rect_stroke(
         page,
         CornerRadius::ZERO,
         Stroke::new(cx.stroke_width(StrokeWidth::Thin), egui::Color32::from_gray(120)),
         egui::StrokeKind::Outside,
     );
-    let [l, bo, ri, to] = margins.map(|v| (v / page_unit) as f32 * s);
-    let inner = Rect::from_min_max(pos2(page.left() + l, page.top() + to), pos2(page.right() - ri, page.bottom() - bo));
     if inner.is_positive() {
+        for outside in [
+            Rect::from_min_max(page.min, pos2(page.right(), inner.top())),
+            Rect::from_min_max(pos2(page.left(), inner.bottom()), page.max),
+            Rect::from_min_max(pos2(page.left(), inner.top()), pos2(inner.left(), inner.bottom())),
+            Rect::from_min_max(pos2(inner.right(), inner.top()), pos2(page.right(), inner.bottom())),
+        ] {
+            cx.painter.rect_filled(outside.intersect(page), CornerRadius::ZERO, egui::Color32::from_black_alpha(100));
+        }
         cx.painter.rect_stroke(
             inner,
             CornerRadius::ZERO,
             Stroke::new(cx.stroke_width(StrokeWidth::Medium), egui::Color32::from_rgb(38, 115, 230)),
             egui::StrokeKind::Middle,
         );
+    }
+}
+
+fn drag_preview(ui: &mut egui::Ui, response: &egui::Response, fields: &mut DialogFields, page: Rect, inner: Rect, points_per_pixel: f64) {
+    if !inner.is_positive() || !points_per_pixel.is_finite() || points_per_pixel <= 0.0 {
+        return;
+    }
+    let hit = Env::of(ui).hit_reach().max(4.0);
+    let edges = [
+        Rect::from_min_max(inner.left_top(), inner.left_bottom()),
+        Rect::from_min_max(inner.left_bottom(), inner.right_bottom()),
+        Rect::from_min_max(inner.right_top(), inner.right_bottom()),
+        Rect::from_min_max(inner.left_top(), inner.right_top()),
+    ];
+    let margins = margins_of(fields);
+    for (index, edge) in edges.into_iter().enumerate() {
+        let horizontal = index % 2 == 1;
+        let cursor = if horizontal { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::ResizeHorizontal };
+        let drag =
+            ui.interact(edge.expand(hit).intersect(response.rect), response.id.with(index), egui::Sense::drag()).on_hover_and_drag_cursor(cursor);
+        if drag.dragged()
+            && let Some(pointer) = drag.interact_pointer_pos()
+        {
+            let distance = match index {
+                0 => pointer.x - page.left(),
+                1 => page.bottom() - pointer.y,
+                2 => page.right() - pointer.x,
+                _ => pointer.y - page.top(),
+            };
+            let span = if horizontal { page.height() } else { page.width() };
+            let limit = (f64::from(span) * points_per_pixel - margins[(index + 2) % 4] - 1.0).clamp(0.0, 10_000.0);
+            fields.set(MARGIN_KEYS[index], (f64::from(distance) * points_per_pixel).clamp(0.0, limit));
+        }
     }
 }
 
@@ -237,7 +334,7 @@ fn preview_slot(width: f32, left: f32) -> ThumbAspect {
 
 /// The rows of the dialog for a document of `count` pages with `current` on screen; `media` is the current page's
 /// media box and `page_unit` its `/UserUnit`.
-fn params(count: usize, current: usize, media: Option<[f64; 4]>, page_unit: f64) -> Vec<Param> {
+fn params(count: usize, current: usize, picture: Option<CropPicture>) -> Vec<Param> {
     let boxes = BOXES.iter().map(|(_, id, name)| (id.to_string(), (*name).into())).collect();
     let units: Vec<NumberUnit> = Unit::ALL.iter().map(|u| NumberUnit::new(unit_id(*u), unit_kind(*u), u.label(), 1.0 / u.per_point())).collect();
     let unit_choices = Unit::ALL.iter().map(|u| (unit_id(*u).to_string(), u.label().into())).collect();
@@ -261,29 +358,68 @@ fn params(count: usize, current: usize, media: Option<[f64; 4]>, page_unit: f64)
         .full_width()
         .companions(MARGIN_KEYS),
     );
-    rows.push(PageRangeOptions::param("range", tl!("Pages"), count, current, PageRangeChoices::CurrentFromTo));
-    if let Some(media) = media {
+    rows.push(
+        Param::custom("range", tl!("Pages"), move |ui, fields, _| {
+            use craft_i18n::{Word, WordRows};
+            // The catalog's page-range templates predate the library's placeholder names.
+            let rows = WordRows::new()
+                .row(Word::keyed("pageRangeOptions.currentPage", "Current page ({page})"), tl!("Current page ({n})").replace("{n}", "{page}"))
+                .row(Word::keyed("pageRangeOptions.ofCount", "of {count}"), tl!("of {pages}").replace("{pages}", "{count}"));
+            let range = PageRangeOptions::value(fields, "range").unwrap_or_default();
+            let shown = with_env(
+                ui,
+                |scope| scope.words = Some(WordsOverride::Overlay(rows)),
+                |ui| PageRangeOptions::new(tl!("Pages"), range, count).choices(PageRangeChoices::CurrentFromTo).current(current).show(ui),
+            );
+            if let Some(range) = shown.changed {
+                fields.set("range", PageRangeOptions::field_value(&range));
+            }
+            shown.response
+        })
+        .opens_with(PageRangeOptions::field_value(&PageRange::default())),
+    );
+    if let Some(picture) = picture {
         let label = crate::i18n::fmt(tl!("Page {label}"), &[("label", &(current + 1).to_string())]);
         rows.push(
             Param::custom("preview", "", move |ui, fields, _| {
-                let margins = margins_of(fields);
                 // The row gives a picture no width to fill; a stack across the row does.
                 let label = label.clone();
                 Stack::new()
                     .fill_width()
-                    .show(ui, move |ui, _| {
+                    .show(ui, |ui, _| {
                         // A row is laid out at the size it measured, so the room left is read from where the footer
                         // of the last pass found the body's end.
                         let end = ui.ctx().data(|d| d.get_temp::<f32>(body_end_id(ui.layer_id())));
                         let left = end.map_or(f32::INFINITY, |end| end - ui.cursor().top());
                         let aspect = preview_slot(ui.available_width(), left);
-                        Picture::painter(label.clone(), aspect, move |cx, rect| paint_preview(cx, rect, media, margins, page_unit))
-                            .extent(PictureSize::Fill)
-                            .show(ui);
+                        let request = ThumbRequest::for_cell(800.0, ui.ctx().pixels_per_point());
+                        let store = Thumbnails::<usize>::in_context(ui.ctx(), "crop-preview", ThumbnailOptions::new().max_side(request.side));
+                        let state = store.state(ui.ctx(), &picture, &current, &request, craft::host::queue::Priority::VISIBLE);
+                        let texture = state.shown();
+                        let margins = margins_of(fields);
+                        let preview = Picture::painter(label.clone(), aspect, |cx, rect| {
+                            let (page, s) = fitted_page(rect, picture.media);
+                            let inner = crop_frame(page, margins, picture.unit / f64::from(s));
+                            paint_preview(cx, page, inner, texture.as_ref());
+                        })
+                        .extent(PictureSize::Fill)
+                        .show(ui);
+                        let response = preview.response();
+                        let (page, s) = fitted_page(response.rect, picture.media);
+                        let points_per_pixel = picture.unit / f64::from(s);
+                        drag_preview(ui, response, fields, page, crop_frame(page, margins, points_per_pixel), points_per_pixel);
+                        if texture.is_none() {
+                            let message = match state {
+                                TextureState::Failed { .. } => crate::i18n::fmt(tl!("Preview unavailable: {e}"), &[("e", label.as_str())]),
+                                _ => tl!("Loading…").to_owned(),
+                            };
+                            craft::ui::display::Text::new(message).show_at(ui, page.shrink(8.0));
+                        }
                     })
                     .output
             })
-            .full_width(),
+            .full_width()
+            .companions(MARGIN_KEYS),
         );
     }
     rows
@@ -347,10 +483,16 @@ impl PdfCraftApp {
             fields.set(*key, v);
         }
         fields.set("range", PageRangeOptions::field_value(&d.range));
-        let media = page.map(|b| b[0]);
+        let picture = page.map(|b| CropPicture {
+            key: (id, doc.edit_generation(), current),
+            bytes: doc.display.clone(),
+            config: self.session.render_config(id).unwrap_or_default(),
+            media: b[0],
+            unit: page_unit,
+        });
         let dialog = HostedParamDialog::new(ctx, KEY, fields, move |fields| {
             // Resizable, so the preview, which fills the room under the fields, grows with it.
-            ParamDialog::new(KEY, tl!("Set Page Boxes"), params(count, current, media, page_unit)).values(Bind::bound(fields)).shaped(|dialog| {
+            ParamDialog::new(KEY, tl!("Set Page Boxes"), params(count, current, picture.clone())).values(Bind::bound(fields)).shaped(|dialog| {
                 dialog
                     .resizable(true)
                     .overlay(|overlay| overlay.size(DIALOG_SIZE).min_size(DIALOG_LEAST))

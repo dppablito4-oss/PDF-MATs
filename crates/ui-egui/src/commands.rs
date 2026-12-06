@@ -117,7 +117,7 @@ impl PdfCraftApp {
         }
         // In Organize the clipboard rows and keys are the picked pages' (the catalog enables them as
         // `page.copy`, `page.cut` and `page.paste`); the registry's text Copy itself stays off there.
-        let organize = self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.organize);
+        let organize = self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.organize) || self.pages_have_focus(ctx);
         if !organize
             && !self.is_preparing()
             && id == crate::menus::PASTE
@@ -474,11 +474,6 @@ impl PdfCraftApp {
                     self.notify_tr("Security will be removed when you save");
                 }
             }
-            link if pdfcraft_engine::links::for_command(link).is_some() => {
-                if let Some(l) = pdfcraft_engine::links::for_command(link) {
-                    self.open_url(l.url);
-                }
-            }
             "app.preferences" => self.open_preferences(),
             "protect.remove_hidden" => self.open_remove_hidden(),
             "print.dialog" => self.open_print(),
@@ -815,8 +810,18 @@ impl PdfCraftApp {
             "edit.edit_text" => {
                 self.quick_tool = crate::QuickTool::EditText;
                 self.left = crate::LeftPanel::Tool("edit");
-                self.reveal_tools();
+                if !self.compact_chrome {
+                    self.reveal_tools();
+                }
                 self.notify_tr("Click text or an image to edit it");
+            }
+            "edit.move_objects" => {
+                if let Some((index, id)) = self.active_ids()
+                    && self.close_text_editors(ctx, index, id)
+                {
+                    self.quick_tool = crate::QuickTool::MoveObjects;
+                    self.views[index].organize = false;
+                }
             }
             "edit.advanced_search" => {
                 if let Some(i) = self.active {

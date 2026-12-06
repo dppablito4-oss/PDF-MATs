@@ -137,7 +137,7 @@ pub(crate) fn command_input(app: &mut PdfCraftApp, ctx: &egui::Context) -> Comma
     // Edit ▸ Paste asks the platform for the clipboard in the pass the row is picked, as production's menu did, and
     // reaches the app with what it holds, as ⌘V does. Organize pastes its own picked pages and Prepare Form its own
     // fields, at once, as `run_fired` sends them.
-    let organize = app.active.and_then(|i| app.views.get(i)).is_some_and(|v| v.organize);
+    let organize = app.active.and_then(|i| app.views.get(i)).is_some_and(|v| v.organize) || app.pages_have_focus(ctx);
     let reads_clipboard = !organize && !app.is_preparing();
     let mut input = CommandInput::new().gate(CommandGate::new(gated, |gated, _| !*gated)).paste_reads_clipboard(reads_clipboard);
     if let Some(catalog) = shared_catalog(super::mac_shortcuts(ctx)) {
@@ -192,7 +192,7 @@ fn has_content(app: &PdfCraftApp, panel: crate::RightPanel) -> bool {
 /// Whether a command can run now.
 fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool {
     let view = app.active.and_then(|i| app.views.get(i));
-    let organize = view.is_some_and(|v| v.organize);
+    let organize = view.is_some_and(|v| v.organize) || app.pages_have_focus(ctx);
     let has_doc = view.is_some();
     let enabled_id = |id: &str| engine::command(id).is_some_and(|s: &CommandSpec| app.command_enabled(s));
     let index = menus::param_index(command);
@@ -200,7 +200,7 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
     let text = menus::text_editing(ctx) && matches!(command.id.as_str(), "edit.undo" | "edit.redo" | "edit.copy" | CUT | PASTE | SELECT_ALL);
     // Objects selected together in Edit a PDF are what Copy and Cut take, and Paste brings back
     // objects copied there.
-    let edit_objects = app.quick_tool == QuickTool::EditText && !organize;
+    let edit_objects = matches!(app.quick_tool, QuickTool::EditText | QuickTool::MoveObjects) && !organize;
     let doc = app.active_ids().and_then(|(_, id)| app.session.get(id));
     text || match command.id.as_str() {
         QUIT => true,
@@ -211,6 +211,8 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
         // macOS ⌘W closes the window when no document is open (#869).
         "file.close" if !has_doc && super::mac_shortcuts(ctx) && !cfg!(target_arch = "wasm32") => true,
         "edit.copy" if organize => enabled_id("page.copy"),
+        "page.copy" => doc.is_some_and(pdfcraft_engine::Document::allows_copying),
+        "page.paste" => app.page_clipboard.is_some() && enabled_id("page.paste"),
         "edit.copy" if view.is_some_and(|v| v.session.picked_image.is_some()) => doc.is_some_and(|d| d.allows_copying()),
         // Copy takes the fields selected while preparing a form.
         "edit.copy" if app.is_preparing() && view.is_some_and(|v| v.session.prepare.selected.is_some()) => true,
@@ -255,6 +257,7 @@ fn checked(app: &PdfCraftApp, command: &CommandRef) -> Option<bool> {
         "view.side_panel" => app.right().is_some(),
         "view.tools_pane" => app.left_open(),
         "view.split" => app.panes.split.is_some(),
+        "edit.move_objects" => app.quick_tool == QuickTool::MoveObjects,
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,
         "view.theme.dark" => app.theme_preference == ModeChoice::Dark,

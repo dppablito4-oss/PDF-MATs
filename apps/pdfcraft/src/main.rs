@@ -605,12 +605,17 @@ impl Launch {
     }
 }
 
-/// The language the interface starts in: the last valid `--language`, else the saved preference,
-/// else the system's, as the app applies them once it is created.
+fn default_language_pref() -> &'static str {
+    use pdfcraft_ui_egui::i18n::{AUTO, Lang};
+    Lang::from_code("es").map_or(AUTO, Lang::code)
+}
+
+/// The language the interface starts in: the last valid `--language`, the saved preference,
+/// or Spanish when it is available in the build.
 fn startup_lang(saved: Option<&str>, options: &[(String, String)]) -> pdfcraft_ui_egui::i18n::Lang {
-    use pdfcraft_ui_egui::i18n::{AUTO, Lang, normalize_pref};
+    use pdfcraft_ui_egui::i18n::{Lang, normalize_pref};
     let given = options.iter().rev().filter(|(key, _)| key == "language").find_map(|(_, value)| normalize_pref(value));
-    Lang::from_pref(given.or_else(|| saved.and_then(normalize_pref)).unwrap_or(AUTO))
+    Lang::from_pref(given.or_else(|| saved.and_then(normalize_pref)).unwrap_or_else(default_language_pref))
 }
 
 /// Installs the framework runtime on eframe's context, with the root window's frame and the
@@ -719,11 +724,13 @@ fn app_creator<'a>(
         }
         // First start (or settings from before Units existed): the region's unit.
         app.units = pdfcraft_ui_egui::units::Unit::system();
+        app.language = default_language_pref().into();
         // The system's reopen-windows choice (macOS) starts the preference; a saved choice replaces it.
         app.reopen_last_session = reopen::system_default();
         startup_stage(startup_time, "applying preferences");
         let settings = pdfcraft_ui_egui::settings::open();
         app.apply_settings(settings.get());
+        app.use_compact_workspace();
         app.attach_settings(settings);
         #[cfg(target_os = "windows")]
         if let Some(window) = cc.winit_window() {

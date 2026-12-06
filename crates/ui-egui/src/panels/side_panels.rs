@@ -359,6 +359,7 @@ fn side_icon(panel: RightPanel) -> &'static str {
 pub(crate) struct DockSpecs {
     /// The side panels' labels, in [`SIDE`]'s order.
     side_labels: Vec<String>,
+    compact_chrome: bool,
     /// The Comments panel's comment count, with a document open.
     comments: Option<usize>,
     /// The Comments panel's reply count caption, when the document has replies.
@@ -394,6 +395,7 @@ impl DockSpecs {
         };
         DockSpecs {
             side_labels: SIDE.into_iter().filter_map(PanelId::side).map(side_label).collect(),
+            compact_chrome: app.compact_chrome,
             comments: info.map(crate::comments_panel::count),
             replies: replies.map(|replies| crate::i18n::trn(crate::i18n::current(), replies as u64, "{n} reply", "{n} replies")),
             tools_title: tools_title.to_owned(),
@@ -426,6 +428,9 @@ impl PanelSpecs<PanelId> for DockSpecs {
                 let label = SIDE.iter().position(|p| p == side).and_then(|i| self.side_labels.get(i)).cloned().unwrap_or_default();
                 let icon = side.side().map_or("", side_icon);
                 let mut spec = PanelSpec::new(label).icon(IconSpec::svg(IconId::new(icon))).command(command);
+                if *side == PanelId::Pages && self.compact_chrome {
+                    spec = spec.limits(SizeLimits::at_least(egui::vec2(224.0, 0.0)));
+                }
                 if *side == PanelId::Comments {
                     if let Some(count) = self.comments {
                         spec = spec.count(count);
@@ -620,8 +625,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     // in its tab (ISO 32000-2 Table 147); the tab strip stays, and F8 brings the rest back (`viewer_prefs`).
     let bare = app.full_screen_document() || app.hidden_interface().window_ui;
     let organizing = app.active_ids().and_then(|(index, _)| app.views.get(index)).is_some_and(|view| view.organize);
-    let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded;
-    let anchor = rail_anchor(app);
+    let toolbar = active && !app.compact_chrome && !app.hotbar_hidden() && !organizing && !expanded;
+    let anchor = if app.compact_chrome { None } else { rail_anchor(app) };
     keep_toolbar_in_the_margin(app);
     fit_tools_to_window(app, ui);
     refresh_specs(app, ui);
@@ -631,6 +636,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     let open = open_side(&workspace);
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(d, _)| *d == id));
     let listed = |panel: &PanelId| match panel {
+        PanelId::Pages | PanelId::Bookmarks => true,
+        _ if app.compact_chrome => workspace.layout().panel_state(panel) == PanelState::Front,
         PanelId::Accessibility => checked || open == Some(*panel),
         PanelId::Search | PanelId::Compare => open == Some(*panel),
         _ => true,
@@ -783,6 +790,16 @@ pub(crate) fn set_rail_side(app: &mut PdfCraftApp, side: DockSide) -> Result<(),
     }
     app.rail_side = side;
     Ok(())
+}
+
+pub(crate) fn prepare_compact_workspace(app: &mut PdfCraftApp) {
+    app.set_left_open(false);
+    for panel in SIDE {
+        set_panel_visible(app, panel, false);
+    }
+    if let Err(error) = set_rail_side(app, DockSide::Start) {
+        app.notify(error);
+    }
 }
 
 /// Whether the tools panel is docked at the end edge; `false` at the start edge and while it is closed.

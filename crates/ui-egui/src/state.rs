@@ -78,6 +78,7 @@ pub enum QuickTool {
     AddText,
     /// Edit a PDF ▸ Edit text: click a line of existing text to edit it.
     EditText,
+    MoveObjects,
     /// Add a stamp: click to place this stamp.
     Stamp(pdfcraft_engine::StampKind),
     /// A custom stamp from the library (its index).

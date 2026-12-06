@@ -50,7 +50,7 @@ fn main() {
                     );
                     app.apply_settings(&settings.get());
                     app.attach_settings(settings);
-                    // `?embedded`: hide external community links when framed without `allow-popups` (#2490).
+                    // `?embedded`: hide the About link when framed without `allow-popups`.
                     if query_flag("embedded") {
                         app.embedded = true;
                     }

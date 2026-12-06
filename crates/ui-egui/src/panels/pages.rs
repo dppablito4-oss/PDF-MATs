@@ -1,10 +1,12 @@
 use super::right::PanelResult;
 use super::{Nav, PdfCraftApp};
-use craft::behavior::GesturePhase;
+use craft::behavior::{GesturePhase, IconId};
 use craft::keymap::CommandRef;
-use craft::pages::ui::{PageThumbnails, ThumbnailEvent, moved_page};
+use craft::pages::ui::{PageThumbnails, ThumbnailArrangement, ThumbnailEvent, moved_page};
+use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Props, Show, ShowContainer};
 use craft::ui::display::Text;
+use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem, PanelRow};
 use craft::ui::style::DataColor;
 
@@ -30,6 +32,16 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let count = doc.info.pages.len();
     let Some(view) = app.views.get_mut(index) else { return result };
 
+    if app.compact_chrome {
+        Row::new().wrap(true).show(ui, |ui, _| {
+            for id in ["page.rotate_ccw", "page.rotate", "page.copy", "page.paste", "page.delete"] {
+                if let Some(spec) = pdfcraft_engine::commands::command(id) {
+                    IconButton::command(IconId::new(spec.icon), id).show(ui);
+                }
+            }
+        });
+    }
+
     if view.selected.items.len() > 1 {
         let count = view.selected.items.len().to_string();
         Text::new(crate::i18n::fmt(tl!("{n} pages selected"), &[("n", &count)])).show(ui);
@@ -44,13 +56,14 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let reveal = (!dragging && (view.panel_followed != Some(current) || view.panel_zoom_followed != before)).then_some(current);
     view.panel_followed = Some(current);
     view.panel_zoom_followed = before;
-    let output = PageThumbnails::new(tl!("Pages"), &source, &mut view.selected, current, DataColor::new(egui::Color32::WHITE))
+    let thumbnails = PageThumbnails::new(tl!("Pages"), &source, &mut view.selected, current, DataColor::new(egui::Color32::WHITE))
         .id(grid_id)
         .picks_beside_current(true)
         .editable(editable)
         .reveal(reveal)
-        .size(&mut zoom)
-        .show(ui);
+        .size(&mut zoom);
+    let thumbnails = if app.compact_chrome { thumbnails.arrangement(ThumbnailArrangement::Organize) } else { thumbnails };
+    let output = thumbnails.show(ui);
     let zoom = zoom as f32;
     if zoom != before {
         view.set_thumbnail_zoom(zoom);
@@ -64,7 +77,10 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut target: Option<usize> = ui.data(|d| d.get_temp::<Option<usize>>(menu_id)).flatten();
     for event in output.events {
         match event {
-            ThumbnailEvent::Go(page) => result.nav = Some(Nav::Page(page)),
+            ThumbnailEvent::Go(page) | ThumbnailEvent::Activate(page) => {
+                output.response.request_focus();
+                result.nav = Some(Nav::Page(page));
+            }
             ThumbnailEvent::Reorder(edit) => {
                 let ended = matches!(edit.phase(), Some(GesturePhase::Commit) | None);
                 let Some(mv) = edit.value().filter(|_| ended && editable) else { continue };
@@ -74,7 +90,13 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
                 let Some(&first) = pages.first() else { continue };
                 let contiguous = pages.windows(2).all(|w| w[1] == w[0] + 1);
                 // A drop where the pages already are changes nothing.
-                if mv.copy || (contiguous && mv.to == first) {
+                if mv.copy {
+                    let gap = crate::canvas::organize::gap_of(&pages, mv.to);
+                    view.select_pages(&(gap..gap + pages.len()).collect::<Vec<_>>());
+                    result.edit = Some(pdfcraft_engine::Edit::DuplicatePages { pages, at: Some(gap) });
+                    continue;
+                }
+                if contiguous && mv.to == first {
                     continue;
                 }
                 let to = mv.to;
@@ -88,7 +110,12 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
                     delete_pages(view, count, doc.edit_generation());
                 }
             }
-            ThumbnailEvent::ContextMenu(request) => target = Some(request.key),
+            ThumbnailEvent::ContextMenu(request) => {
+                if !view.target_pages().contains(&request.key) {
+                    view.select_pages(&[request.key]);
+                }
+                target = Some(request.key);
+            }
             ThumbnailEvent::FilesDropped { insert, files, .. } => {
                 view.panel_gap = Some(insert);
                 view.dropped_files = Some((insert, files));

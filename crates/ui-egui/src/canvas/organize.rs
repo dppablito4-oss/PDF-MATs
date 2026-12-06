@@ -88,7 +88,7 @@ impl DocView {
 }
 
 /// The gap in the full page order that a move of `pages` (sorted) to `to` (counted without them) drops at.
-fn gap_of(pages: &[usize], to: usize) -> usize {
+pub(crate) fn gap_of(pages: &[usize], to: usize) -> usize {
     let mut gap = to;
     for p in pages {
         if *p < gap {

@@ -125,10 +125,10 @@ mod tests {
     use super::*;
     use craft::behavior::IconId;
     use craft::ui::primitives::{has_icon, icon_names};
-    use pdfcraft_engine::{catalog, commands, links};
+    use pdfcraft_engine::{catalog, commands};
     use std::borrow::Cow;
 
-    /// Every icon string the engine carries: groups, items, commands and links.
+    /// Every icon string the engine carries: groups, items and commands.
     fn engine_icons() -> Vec<(String, &'static str)> {
         let mut names = Vec::new();
         for group in catalog::TOOL_GROUPS {
@@ -141,9 +141,6 @@ mod tests {
         }
         for command in commands::COMMANDS {
             names.push((format!("command {}", command.id), command.icon));
-        }
-        for link in links::LINKS {
-            names.push((format!("link {}", link.command), link.icon));
         }
         names
     }
