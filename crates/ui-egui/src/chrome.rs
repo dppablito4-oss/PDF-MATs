@@ -97,6 +97,7 @@ fn window_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let theme = app.theme_preference;
+    let dark_gray = app.dark_gray;
     let compact = app.compact_chrome;
     let out = TitleBar::new()
         .trailing(|ui, _| {
@@ -106,7 +107,8 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             let (theme_icon, theme_label) = match theme {
                 ModeChoice::System => ("monitor", tl!("Use system setting")),
                 ModeChoice::Light => ("sun", tl!("Light gray")),
-                ModeChoice::Dark => ("moon", tl!("Dark gray")),
+                ModeChoice::Dark if dark_gray => ("moon", tl!("Dark gray")),
+                ModeChoice::Dark => ("moon", tl!("Dark")),
             };
             // The button names the choice it shows; a click steps to the next one.
             let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
@@ -114,6 +116,7 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             let theme_button = IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui);
             let opener = theme_button.response().clone();
             Menu::context(tl!("Appearance"), &opener).show(ui, |ui, _| {
+                MenuItem::command("view.theme.dark_gray").label(tl!("Dark gray")).show(ui);
                 let appearance = CommandRef::with_params("app.preferences", serde_json::json!({ "tab": "appearance" }));
                 MenuItem::command(appearance).label(tl!("Appearance settings…")).show(ui);
             });

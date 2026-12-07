@@ -85,7 +85,11 @@ impl PdfCraftApp {
                     "system" => craft::theme::ModeChoice::System,
                     "light" => craft::theme::ModeChoice::Light,
                     "dark" => craft::theme::ModeChoice::Dark,
-                    _ => return Err("theme must be light, dark, or system".into()),
+                    "dark-gray" => {
+                        self.set_dark_gray();
+                        return Ok(());
+                    }
+                    _ => return Err("theme must be light, dark, dark-gray, or system".into()),
                 };
                 self.set_theme_preference(preference);
             }

@@ -50,6 +50,7 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (SELECT_ALL, "Select all", Some(crate::commands::SELECT_ALL)),
     (NO_RECENT, "No recent files", None),
     (FIT_HEIGHT, "Fit to height", None),
+    ("view.theme.dark_gray", "Dark gray", None),
 ];
 
 /// View ▸ Side panels: the panel, its id in [`PANEL`] commands and its English label.
@@ -161,7 +162,7 @@ const DISPLAY: &[&str] = &[
     "view.fit_width_scrolling",
     "view.fit_one_page",
 ];
-const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
+const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark", "view.theme.dark_gray"];
 const SHOW_HIDE: &[&str] = &["view.rulers"];
 const PANES: &[&str] = &["view.side_panel", "view.tools_pane", "view.split"];
 const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
@@ -433,6 +434,8 @@ impl PdfCraftApp {
     /// One item: a registry command with its live label (Undo names the edit) and shortcut, or a
     /// menu-only one. Radio items get their kind here, their state from the command.
     fn menu_item(&self, id: &'static str, label: Option<&str>, mac: bool) -> Node {
+        let dark_label = tl!("Dark");
+        let label = label.or_else(|| (id == "view.theme.dark").then_some(dark_label));
         let (english, shortcut) = match commands::command(id) {
             Some(spec) => {
                 let current = commands::current_label(spec, &self.session, self.active_ids().map(|(_, doc)| doc));

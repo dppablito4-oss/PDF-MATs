@@ -334,6 +334,7 @@ impl PdfCraftApp {
             hotbar: Default::default(),
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: craft::theme::ModeChoice::System,
+            dark_gray: false,
             suite: craft::theme_store::SuiteClient::memory(),
             reading_colors: Default::default(),
             show_page_edge_shadows: true,
@@ -627,6 +628,14 @@ impl PdfCraftApp {
             .wheel_speed(WheelSpeed::new(1.0, self.scroll_speed.touchpad_gain()));
         if let Ok(theme) = craft::theme::ThemeId::parse("craft.graphite") {
             root.set_theme(theme);
+        }
+        if self.dark_gray {
+            static THEME: std::sync::LazyLock<Option<Arc<craft::theme::ThemeDef>>> =
+                std::sync::LazyLock::new(|| craft::theme::format::parse(include_bytes!("app/dark-gray.json")).ok().map(|file| Arc::new(file.theme)));
+            if let Some(theme) = THEME.as_ref() {
+                root = root.library_theme(Arc::clone(theme));
+                root.canvas_pattern = false;
+            }
         }
         root.sizes = Arc::clone(sizes);
         // Windows caption buttons and the free title band keep the normal arrow while remaining draggable.

@@ -50,7 +50,7 @@ static CATALOG_MAC: OnceLock<Option<AppCatalog>> = OnceLock::new();
 fn kind_of(id: &str) -> CommandKind {
     match id {
         "view.layout.single" | "view.layout.two_up" => CommandKind::Radio { group: Some("layout".into()) },
-        "view.theme.system" | "view.theme.light" | "view.theme.dark" => CommandKind::Radio { group: Some("theme".into()) },
+        "view.theme.system" | "view.theme.light" | "view.theme.dark" | "view.theme.dark_gray" => CommandKind::Radio { group: Some("theme".into()) },
         PANEL => CommandKind::Radio { group: Some("panel".into()) },
         "view.continuous"
         | "view.page_gaps"
@@ -84,7 +84,8 @@ pub(crate) fn catalog(mac: bool) -> Result<AppCatalog, CommandDefError> {
         defs.push(chords.into_iter().fold(def, |def, chord| def.with_default(Binding::new(chord))));
     };
     for spec in engine::COMMANDS.iter().filter(|s| !FRAMEWORK_EDIT.contains(&s.id)) {
-        let mut def = CommandDef::new(CommandRef::new(spec.id), spec.label, Scope::app());
+        let label = if spec.id == "view.theme.dark" { "Dark" } else { spec.label };
+        let mut def = CommandDef::new(CommandRef::new(spec.id), label, Scope::app());
         if !spec.icon.is_empty() {
             def = def.with_icon(spec.icon);
         }
@@ -203,7 +204,7 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
     let edit_objects = matches!(app.quick_tool, QuickTool::EditText | QuickTool::MoveObjects) && !organize;
     let doc = app.active_ids().and_then(|(_, id)| app.session.get(id));
     text || match command.id.as_str() {
-        QUIT => true,
+        QUIT | "view.theme.dark_gray" => true,
         NO_RECENT => false,
         "file.open_recent" => index.is_none_or(|i| i < app.recent.len()),
         "file.clear_recent" => !app.recent.is_empty(),
@@ -260,7 +261,8 @@ fn checked(app: &PdfCraftApp, command: &CommandRef) -> Option<bool> {
         "edit.move_objects" => app.quick_tool == QuickTool::MoveObjects,
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,
-        "view.theme.dark" => app.theme_preference == ModeChoice::Dark,
+        "view.theme.dark" => app.theme_preference == ModeChoice::Dark && !app.dark_gray,
+        "view.theme.dark_gray" => app.dark_gray,
         PANEL => menus::panel(command).is_some_and(|p| app.right() == Some(p)),
         _ => return None,
     })

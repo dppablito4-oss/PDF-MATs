@@ -235,6 +235,7 @@ impl PdfCraftApp {
                 };
                 self.set_theme_preference(next);
             }
+            "view.theme.dark_gray" => self.set_dark_gray(),
             "tools.expand" => self.expand_all_tools(ctx),
             "tools.collapse" => self.all_tools_full = false,
             "tools.all" => {

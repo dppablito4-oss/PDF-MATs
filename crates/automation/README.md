@@ -170,6 +170,14 @@ resource they use and `object_paste {doc, page}` pastes them as page content tha
 into the same or another open document, stepped as the app steps a paste. See
 [the selection and movement guide](../../docs/editing-multiple-objects.md) for limits and examples.
 
+## Inspect page boxes
+
+Call `page_get_boxes {doc, pages: [1, 3]}` to read the effective `media`, `crop`, `bleed`, `trim`
+and `art` boxes in the requested order. The `pages` result gives each 1-based page and its
+rectangles as `[left, bottom, right, top]` in unrotated PDF user space. Multiply a coordinate
+difference by that page's `user_unit` to get its length in points. Inherited and default boxes
+are resolved using the same rules as `page_set_box`.
+
 ## Accessibility review record
 
 Open the original and edited PDFs as separate documents, then call

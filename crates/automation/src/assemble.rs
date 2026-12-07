@@ -125,6 +125,23 @@ impl Automation {
         self.apply(a, Edit::SetTransition { pages, spec: TransitionSpec { transition, display } })
     }
 
+    pub(crate) fn page_get_boxes(&self, a: &Args) -> Result<Value> {
+        let pages = self.pages(a, "pages")?;
+        let doc = self.doc(a)?;
+        let boxes = doc.page_boxes();
+        let units = doc.page_user_units();
+        let pages = pages
+            .into_iter()
+            .map(|index| {
+                let page = index + 1;
+                let (&[media, crop, bleed, trim, art], &user_unit) =
+                    boxes.get(index).zip(units.get(index)).ok_or_else(|| failed(format!("cannot read the PDF boxes for page {page}")))?;
+                Ok(json!({ "page": page, "media": media, "crop": crop, "bleed": bleed, "trim": trim, "art": art, "user_unit": user_unit }))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json!({ "pages": pages }))
+    }
+
     pub(crate) fn page_set_box(&mut self, a: &Args) -> Result<Value> {
         use pdfcraft_engine::{BoxSpec, PageBox};
         let doc = self.doc(a)?;

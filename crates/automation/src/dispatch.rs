@@ -341,6 +341,7 @@ impl Automation {
                     hidden: a.opt_bool("hidden")?.ok_or_else(|| ToolError::InvalidArgs("hidden is required".into()))?,
                 },
             )?,
+            "page_get_boxes" => self.page_get_boxes(&a)?,
             "page_set_box" => self.page_set_box(&a)?,
             "page_transition_set" => self.page_transition_set(&a)?,
             "doc_create" => self.doc_create(&a)?,

@@ -161,7 +161,7 @@ impl crate::PdfCraftApp {
                 .or_else(|| self.shortcuts.is_some().then(|| "shortcuts".to_string())),
             "palette_open": self.palette_open,
             "theme": format!("{:?}", self.root_env(ctx).resolved(ctx).mode),
-            "theme_preference": format!("{:?}", self.theme_preference),
+            "theme_preference": if self.dark_gray { "DarkGray".to_owned() } else { format!("{:?}", self.theme_preference) },
             "show_page_edge_shadows": self.show_page_edge_shadows,
             "rulers": self.show_rulers,
             "language": self.language,

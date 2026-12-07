@@ -79,7 +79,7 @@ fn open_view_menu(h: &mut Harness<'static, PdfCraftApp>) {
     assert!(h.query_by_label("Switch light / dark theme").is_none());
     crate::support::menu_row(h, "Display theme").hover();
     h.run_steps(3);
-    for choice in ["Use system setting", "Light gray", "Dark gray"] {
+    for choice in ["Use system setting", "Light gray", "Dark", "Dark gray"] {
         h.get_by_label(choice);
     }
 }
@@ -97,7 +97,7 @@ fn a_fresh_install_follows_the_system_theme() {
 }
 
 #[test]
-fn toolbar_and_view_menu_share_three_state_preferences() {
+fn toolbar_and_view_menu_share_the_theme_preference() {
     let (mut h, c) = harness();
     // Fresh, on a dark desktop: System, shown dark. One click on, explicit light wins even on a
     // dark desktop.
@@ -106,13 +106,22 @@ fn toolbar_and_view_menu_share_three_state_preferences() {
     assert_theme(&mut h, &c, "Light", "Light");
     click_toolbar(&mut h, "Light gray");
     assert_theme(&mut h, &c, "Dark", "Dark");
-    click_toolbar(&mut h, "Dark gray");
+    click_toolbar(&mut h, "Dark");
     assert_theme(&mut h, &c, "System", "Dark");
+
+    open_view_menu(&mut h);
+    h.get_by_label("Dark gray").click();
+    h.run_steps(3);
+    let state = ok(&mut h, &c, "ui.state", json!({}));
+    assert_eq!(state["theme_preference"], "DarkGray");
+    assert_eq!(state["theme"], "Dark");
+    assert_eq!(h.state().settings_snapshot().layout.dark_gray, Some(true));
 
     open_view_menu(&mut h);
     h.get_by_label("Light gray").click();
     h.run_steps(3);
     assert_theme(&mut h, &c, "Light", "Light");
+    assert_eq!(h.state().settings_snapshot().layout.dark_gray, None);
     click_toolbar(&mut h, "Light gray");
     assert_theme(&mut h, &c, "Dark", "Dark");
 

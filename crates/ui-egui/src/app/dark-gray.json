@@ -1,0 +1,41 @@
+{
+  "schema": "craft-design-theme",
+  "schema_version": 1,
+  "id": "pdfmats.dark-gray",
+  "name": "Dark gray",
+  "version": 1,
+  "variants": "dark",
+  "contrast_intent": "standard",
+  "seeds": {
+    "neutral": "#505154",
+    "accent": "#9cc5ff",
+    "status": {
+      "good": "#8be0bc",
+      "warn": "#ffd28a",
+      "bad": "#ffb0aa",
+      "info": "#9cc5ff"
+    }
+  },
+  "dark": {
+    "surface.background": "#48494c",
+    "surface.canvas": "#505154",
+    "surface.chrome": "#4b4c4f",
+    "surface.panel": "#58595d",
+    "surface.raised": "#606166",
+    "surface.sunken": "#424346",
+    "line.border": "#777980",
+    "line.divider": "#707178",
+    "line.control_edge": "#bbbcc3",
+    "line.focus": "#bbd7ff",
+    "state.hover": "#62636a",
+    "state.pressed": "#494e58",
+    "state.selected": "#3a5071",
+    "text.normal": "#f7f7f8",
+    "text.muted": "#e1e2e6",
+    "text.faint": "#dfe0e4",
+    "text.on_accent": "#19283d",
+    "accent.solid": "#9cc5ff",
+    "accent.text": "#c4dcff",
+    "accent.soft": "#3a5071"
+  }
+}

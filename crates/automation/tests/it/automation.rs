@@ -4182,6 +4182,26 @@ fn duplicating_and_cropping_through_tools() {
 }
 
 #[test]
+fn page_get_boxes_reads_current_rectangles_in_requested_order() {
+    let dir = workdir("read-boxes");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let initial = ok(&mut a, "page_get_boxes", json!({ "doc": doc, "pages": [1] }));
+    assert_eq!(initial["pages"][0]["crop"], initial["pages"][0]["media"]);
+    assert_eq!(ok(&mut a, "doc_info", json!({ "doc": doc }))["document"]["dirty"], false);
+
+    ok(&mut a, "page_set_box", json!({ "doc": doc, "pages": [1], "margins": [10, 20, 30, 40] }));
+    ok(&mut a, "page_rotate", json!({ "doc": doc, "pages": [1], "degrees": 90 }));
+    let result = ok(&mut a, "page_get_boxes", json!({ "doc": doc, "pages": [2, 1] }));
+    let pages = result["pages"].as_array().unwrap();
+    assert_eq!((&pages[0]["page"], &pages[1]["page"]), (&json!(2), &json!(1)));
+    assert_eq!(pages[0]["crop"], initial["pages"][0]["crop"]);
+    assert_eq!(pages[1]["crop"], json!([10.0, 20.0, 170.0, 260.0]));
+    assert_eq!(pages[1]["trim"], pages[1]["crop"]);
+    assert!(matches!(a.call("page_get_boxes", &json!({ "doc": doc, "pages": [1, 99] })), Err(ToolError::InvalidArgs(_))));
+}
+
+#[test]
 fn header_footer_update_changes_the_one_named() {
     let dir = workdir("marks-update");
     let mut a = auto(&dir);
