@@ -1250,7 +1250,7 @@ pub fn tools() -> Vec<ToolDef> {
         t(
             "page_set_box",
             "Set page boxes / crop",
-            "Set a page box (crop by default; also trim, bleed, art, media) on pages: either margins from the media box [left, bottom, right, top] in default user-space units of the unrotated page (not points when the page has /UserUnit), or an absolute rect in points from the top-left of the displayed page. Omit both to reset the box to its default. Undoable.",
+            "Set a page box (crop by default; also trim, bleed, art, media). Pass one of margins, rect or user_rect. Margins are [left, bottom, right, top] from the media box in unrotated user-space units. For a single page, rect uses points from the top-left of the displayed page, and user_rect takes [left, bottom, right, top] in unrotated PDF user space as returned by page_get_boxes. Omit all three to reset a box to its default (except the media box). Undoable.",
         )
         .cmd("page.boxes")
         .with(schema(
@@ -1260,6 +1260,7 @@ pub fn tools() -> Vec<ToolDef> {
                 "box": { "type": "string", "enum": ["crop", "trim", "bleed", "art", "media"] },
                 "margins": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 4, "maxItems": 4 },
                 "rect": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+                "user_rect": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "[left, bottom, right, top] in unrotated PDF user space for one page." },
             }),
             &["doc"],
         )),

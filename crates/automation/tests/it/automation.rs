@@ -4179,6 +4179,10 @@ fn duplicating_and_cropping_through_tools() {
     assert_eq!(r["page_sizes"][0], json!([200.0, 300.0]));
     assert!(matches!(a.call("page_set_box", &json!({ "doc": doc, "margins": [150, 0, 150, 0] })), Err(ToolError::Failed(_))));
     assert!(matches!(a.call("page_set_box", &json!({ "doc": doc, "rect": [0, 0, 10, 10] })), Err(ToolError::InvalidArgs(_))));
+    assert!(matches!(
+        a.call("page_set_box", &json!({ "doc": doc, "pages": [1], "margins": [10, 20, null, 30, 40] })),
+        Err(ToolError::InvalidArgs(_))
+    ));
 }
 
 #[test]
@@ -4199,6 +4203,44 @@ fn page_get_boxes_reads_current_rectangles_in_requested_order() {
     assert_eq!(pages[1]["crop"], json!([10.0, 20.0, 170.0, 260.0]));
     assert_eq!(pages[1]["trim"], pages[1]["crop"]);
     assert!(matches!(a.call("page_get_boxes", &json!({ "doc": doc, "pages": [1, 99] })), Err(ToolError::InvalidArgs(_))));
+}
+
+#[test]
+fn page_set_box_reuses_unrotated_coordinates_on_a_scaled_rotated_page() {
+    let dir = workdir("copy-box");
+    let bytes = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [-20 -10 200 300] >>",
+        "<< /Type /Page /Parent 2 0 R /TrimBox [-10.25 20.5 175.75 280] >>",
+        "<< /Type /Page /Parent 2 0 R /Rotate 90 /UserUnit 2 >>",
+    ]);
+    std::fs::write(dir.join("copy-box.pdf"), bytes).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "copy-box.pdf" }))["doc"].as_u64().unwrap();
+    let inspect = |a: &mut Automation| ok(a, "page_get_boxes", json!({ "doc": doc, "pages": [1, 2] }));
+    let before = inspect(&mut a);
+    let source = &before["pages"][0]["trim"];
+    assert_eq!(before["pages"][1]["user_unit"], 2.0);
+    assert_ne!(before["pages"][1]["trim"], *source);
+
+    for args in [
+        json!({ "doc": doc, "pages": [2], "user_rect": source, "rect": [0, 0, 20, 20] }),
+        json!({ "doc": doc, "pages": [2], "user_rect": source, "margins": [10, 10, 10, 10] }),
+        json!({ "doc": doc, "pages": [1, 2], "user_rect": source }),
+        json!({ "doc": doc, "pages": [2], "user_rect": [0, 0, "20", 20] }),
+    ] {
+        assert!(matches!(a.call("page_set_box", &args), Err(ToolError::InvalidArgs(_))), "{args}");
+    }
+    assert_eq!(inspect(&mut a), before);
+
+    ok(&mut a, "page_set_box", json!({ "doc": doc, "pages": [2], "box": "trim", "user_rect": source }));
+    let after = inspect(&mut a);
+    assert_eq!(&after["pages"][1]["trim"], source);
+    assert_eq!(after["pages"][1]["crop"], before["pages"][1]["crop"]);
+    assert_eq!(after["pages"][0], before["pages"][0]);
+
+    ok(&mut a, "edit_undo", json!({ "doc": doc }));
+    assert_eq!(inspect(&mut a), before);
 }
 
 #[test]

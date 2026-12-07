@@ -178,6 +178,12 @@ rectangles as `[left, bottom, right, top]` in unrotated PDF user space. Multiply
 difference by that page's `user_unit` to get its length in points. Inherited and default boxes
 are resolved using the same rules as `page_set_box`.
 
+To apply a returned rectangle, pass it to `page_set_box {doc, pages: [3], box: "trim", user_rect: [...]}`.
+`user_rect` applies to one page and uses the coordinates as returned, regardless of page rotation or
+`UserUnit`. The destination page's media box still bounds crop, bleed, trim and art. Use `rect` for
+points measured from the top-left of a displayed page or `margins` for insets from the media box.
+Pass only one of `user_rect`, `rect` and `margins`.
+
 ## Accessibility review record
 
 Open the original and edited PDFs as separate documents, then call
