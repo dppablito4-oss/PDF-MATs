@@ -3,6 +3,8 @@ use super::imposition::decoded_contents;
 use super::settings::{Binding, BookletSubset, Layout, Orientation, PAPERS, PageOrder, Settings, SizeMode};
 use super::{DecodeBudget, Dict, Document, Matrix, Object};
 
+mod composition;
+
 /// The CUPS job option that keeps landscape sheets landscape (`orientation-requested` 4).
 ///
 /// The print-ready PDF's sheets are already laid out on their paper, but the paper is named
@@ -253,6 +255,14 @@ pub fn layout(sizes: &[(f64, f64)], settings: &Settings) -> Result<Vec<Sheet>, P
         Layout::Size(mode) => sheets = layout_size(sizes, &pages, settings, mode, area)?,
         Layout::Label { flip } => {
             sheets.extend(layout_labels(sizes, &pages, paper, settings.orientation, settings, flip));
+        }
+        Layout::IdCard { enlarged, swap_faces } => {
+            let size = oriented(paper, settings.orientation, false);
+            sheets = composition::id_cards(sizes, &pages, size, enlarged, swap_faces)?;
+        }
+        Layout::Repeat { width, height, copies } => {
+            let size = oriented(paper, settings.orientation, false);
+            sheets = composition::repeat(sizes, &pages, size, (width, height), copies)?;
         }
         Layout::Multiple { cols, rows, per_sheet, order, border, auto_rotate, custom } => {
             // A predefined count has at most 16 × 16 cells; a custom grid up to 99 each way.

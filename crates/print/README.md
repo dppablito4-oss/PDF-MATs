@@ -30,6 +30,12 @@ spool::submit(&pdf, &spool::Job { printer: None, copies: 2, ..Default::default()
   fold by its place from the outside times the creep (points per sheet, up to `MAX_CREEP`),
   clipped at the fold. Headless: `doc_print` with `layout: "booklet"` and `creep`.
 - **Poster**: tile scale, overlap shared by neighbouring tiles, cut marks.
+- **ID card (DNI)** places each selected pair on one sheet. Both faces fit proportionally inside
+  85.6 × 54 mm boxes at 100% or 195%. `doc_print` takes `layout: "id-card"`, `scale` and `swap_faces`.
+- **Repeat at fixed size** places each original on its own sheets. Each piece fits proportionally
+  inside its specified width and height. `doc_print` takes `layout: "repeat"`, `piece_width_mm`,
+  `piece_height_mm` and `piece_copies`. Zero fills one sheet per original. A positive count can
+  continue onto additional sheets. Both compositions leave a 10 mm margin and a 3 mm gap.
 - **Comments & forms**: document, + markups, + stamps, or form fields only; annotations print
   only with their Print flag, drawn from their appearance streams (Algorithm 8.1).
   Existing Link appearances are document content in the first three modes; Link appearances

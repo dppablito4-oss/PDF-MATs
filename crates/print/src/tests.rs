@@ -62,6 +62,64 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 #[test]
+fn id_card_pairs_keep_the_requested_physical_scale_and_face_order() {
+    let pt = 72.0 / 25.4;
+    let card = (85.6 * pt, 54.0 * pt);
+    let sizes = [card; 4];
+    let normal = settings(vec![0, 1, 2, 3], Layout::IdCard { enlarged: false, swap_faces: false });
+    let enlarged = Settings { layout: Layout::IdCard { enlarged: true, swap_faces: true }, ..normal.clone() };
+    for (job, scale, order) in [(normal, 1.0, [vec![0, 1], vec![2, 3]]), (enlarged, 1.95, [vec![1, 0], vec![3, 2]])] {
+        let sheets = layout(&sizes, &job).unwrap();
+        assert_eq!(sheet_pages(&sheets), order);
+        for sheet in &sheets {
+            let front = sheet.placed[0].matrix;
+            let back = sheet.placed[1].matrix;
+            let (left, top) = front.apply(0.0, card.1);
+            let (right, bottom) = back.apply(card.0, 0.0);
+            assert!(close(right - left, card.0 * scale));
+            assert!(close(top - bottom, 2.0 * card.1 * scale + 3.0 * pt));
+            assert!(front.apply(0.0, 0.0).1 > back.apply(0.0, card.1).1);
+        }
+    }
+}
+
+#[test]
+fn repeat_fills_or_continues_at_the_same_size_and_keeps_originals_apart() {
+    let side = 50.0 * 72.0 / 25.4;
+    let sizes = [(100.0, 100.0), (100.0, 50.0)];
+    let full = settings(vec![0, 1], Layout::Repeat { width: side, height: side, copies: 0 });
+    let fill = layout(&sizes, &full).unwrap();
+    assert_eq!(sheet_pages(&fill), [vec![0; 12], vec![1; 12]]);
+
+    let exact = Settings { layout: Layout::Repeat { width: side, height: side, copies: 13 }, ..full };
+    let sheets = layout(&sizes, &exact).unwrap();
+    assert_eq!(sheet_pages(&sheets), [vec![0; 12], vec![0], vec![1; 12], vec![1]]);
+    for sheet in &sheets {
+        for &placement in &sheet.placed {
+            let (width, height) = sizes[placement.page];
+            let (x0, y0) = placement.matrix.apply(0.0, 0.0);
+            let (x1, y1) = placement.matrix.apply(width, height);
+            assert!(close(x1 - x0, side));
+            assert!(close(y1 - y0, side * height / width));
+            assert!(x0 > 0.0 && y0 > 0.0 && x1 < sheet.size.0 && y1 < sheet.size.1);
+        }
+    }
+}
+
+#[test]
+fn composition_rejects_unpaired_faces_and_jobs_that_do_not_fit() {
+    let card = Layout::IdCard { enlarged: true, swap_faces: false };
+    let sizes = [(100.0, 100.0); 2];
+    assert!(layout(&sizes, &settings(vec![0], card)).unwrap_err().to_string().contains("two pages"));
+    let small = Settings { paper: (300.0, 400.0), ..settings(vec![0, 1], card) };
+    assert!(layout(&sizes, &small).unwrap_err().to_string().contains("cannot fit"));
+    let too_large = settings(vec![0], Layout::Repeat { width: 610.0, height: 100.0, copies: 0 });
+    assert!(layout(&sizes, &too_large).unwrap_err().to_string().contains("does not fit"));
+    let too_many = settings(vec![0, 1], Layout::Repeat { width: 10.0, height: 10.0, copies: 10_000 });
+    assert!(layout(&sizes, &too_many).unwrap_err().to_string().contains("10,000 pieces"));
+}
+
+#[test]
 fn page_selection() {
     let labels: Vec<String> = ["i", "ii", "1", "2", "A-1"].iter().map(|s| s.to_string()).collect();
     assert_eq!(select_pages(5, None, &labels, Subset::All, false).unwrap(), [0, 1, 2, 3, 4]);

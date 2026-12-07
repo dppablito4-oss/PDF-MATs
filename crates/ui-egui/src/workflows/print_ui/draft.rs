@@ -21,6 +21,8 @@ pub enum Handling {
     Booklet,
     /// Shipping label: cut to the printed area, turned upright, one per sheet.
     Label,
+    IdCard,
+    Repeat,
 }
 
 /// The percent a custom scale can be (the dialog's field and a saved setting).
@@ -68,6 +70,11 @@ pub struct PrintDraft {
     pub poster_scale: f64,
     pub overlap: f64,
     pub cut_marks: bool,
+    pub id_card_enlarged: bool,
+    pub id_card_swap: bool,
+    pub repeat_width_mm: f64,
+    pub repeat_height_mm: f64,
+    pub repeat_copies: usize,
     pub orientation: Orientation,
     pub content: Content,
     /// Print as image (Acrobat's Advanced Print Setup) at `dpi`.
@@ -147,6 +154,11 @@ impl Default for PrintDraft {
             poster_scale: 200.0,
             overlap: 18.0,
             cut_marks: true,
+            id_card_enlarged: false,
+            id_card_swap: false,
+            repeat_width_mm: 50.0,
+            repeat_height_mm: 50.0,
+            repeat_copies: 0,
             orientation: Orientation::Auto,
             content: Content::DocumentAndMarkups,
             as_image: false,
@@ -504,6 +516,11 @@ impl PrintDraft {
             Handling::Booklet => Layout::Booklet { subset: self.booklet_subset, binding: self.binding, creep: self.creep },
             Handling::Poster => Layout::Poster { scale: self.poster_scale, overlap: self.overlap, cut_marks: self.cut_marks },
             Handling::Label => Layout::Label { flip: self.label_flip },
+            Handling::IdCard => Layout::IdCard { enlarged: self.id_card_enlarged, swap_faces: self.id_card_swap },
+            Handling::Repeat => {
+                let mm = crate::units::Unit::Millimetres.per_point();
+                Layout::Repeat { width: self.repeat_width_mm / mm, height: self.repeat_height_mm / mm, copies: self.repeat_copies }
+            }
         };
         Ok(print::Settings {
             pages,

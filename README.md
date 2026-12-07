@@ -9,7 +9,14 @@ Aplicación de escritorio para leer, organizar e imprimir PDF en una copiadora. 
 - Diálogo de impresión con rango, escala, orientación y modo de composición. La vista previa indica el tamaño de papel y las páginas incluidas en cada hoja.
 - Integración con el diálogo del controlador en Windows mediante el motor de impresión de PdfCraft.
 
-La integración de las herramientas de [Pablito Leans](https://github.com/dppablito4-oss/pablito-leans) corresponde a una fase posterior.
+## Composiciones de Pablito Leans
+
+En **Imprimir**, elige el diseño y revisa la composición antes de imprimir o guardar como PDF.
+
+- **DNI** coloca ambas caras en una hoja, al 100 % o al 195 %. Selecciona las páginas consecutivas de cada par y recorta el fondo si el escaneo ocupa una página más grande que la tarjeta.
+- **Repetir a medida fija** ajusta cada original proporcionalmente al ancho y alto indicados en milímetros. Con 0 copias se llena una hoja por original. Un número fijo continúa en hojas adicionales si hace falta.
+
+Las composiciones usan un margen de 10 mm y una separación de 3 mm, igual que en la herramienta original. La captura y edición de fotos y el montaje en tramos de plóter corresponden a entregas posteriores. [Pablito Leans](https://github.com/dppablito4-oss/pablito-leans)
 
 ## Compilar
 

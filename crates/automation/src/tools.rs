@@ -793,14 +793,14 @@ pub fn tools() -> Vec<ToolDef> {
             "Print",
             "Print with Acrobat's Print dialog options, or save the print-ready PDF. pages: a range such as \"1-3, 6, 9-\" (page labels allowed, \"(n)\" for the nth page whatever its label, unless a page is labelled exactly \"(n)\", since labels are looked up first; default all); subset odd/even (by page number, as Acrobat counts them: pages 2, 7-10 with even prints 2, 8 and 10, not every second page of the range); reverse. layout: fit (default), actual, shrink, custom (scale %), multiple (per_sheet 2/4/6/9/16, which turns the sheet to suit the grid, or a custom grid of cols across by rows down, each 1-99, on the sheet as oriented (auto prints portrait); order, border, auto_rotate; cut-stack order arranges single-sided sheets for cutting into piles and stacking left to right, top to bottom, keeping sheet order within each pile; duplex must be off), booklet (booklet_subset both/front/back, binding left/right; a booklet sets two-sided itself, as Acrobat does: both flips on the short edge, front or back prints one-sided), poster (scale %, overlap pt, cut_marks). marks (Acrobat's Marks and Bleeds, with a one-page-a-sheet layout: fit, actual, shrink or custom): a list of all, trim, bleed, registration, color_bars and page_info (document name, page n of N, date), drawn around each page on the printed copy only, in registration colour except the colour bars, at marks_weight points (0.1 to 4, default 0.25); the page is widened for them, so fit shrinks it to make room, and marks the document already has print once; not with as_image, color_management app or area. orientation auto/portrait/landscape; comments_forms document / document-and-markups (default) / document-and-stamps / form-fields-only; paper Letter/Legal/Tabloid, ARCH A/B/C/D/E1/E, ANSI C/D/E, A0/A1/A2/A3/A4/A5/A6, US #10 Envelope, a driver paper name from printer_papers, or dimensions \"<w>x<h>\"; when printer is given and paper is omitted, uses the printer's default paper if available; use layout actual for 100% in the print-ready PDF; printer drivers may still substitute paper or scale. Then path (save) or printer (a name or \"default\") with copies, collate, duplex off/long-edge/short-edge, grayscale, and options (driver options from printer_options, CUPS). color_management app (Acrobat's Color Handling, the app managing colours) prints the pages as images converted into color_profile with rendering_intent and black_point_compensation; turn the driver's own colour management off for that job, or the printer converts them again. Any caller-supplied `media` option is replaced by the paper the document was laid out on."
         )
-        .with(schema(
-            json!({
+        .with({
+            let mut properties = json!({
                 "doc": doc(),
                 "pages": { "type": "string" },
                 "subset": { "type": "string", "enum": ["all", "odd", "even"] },
                 "reverse": { "type": "boolean" },
-                "layout": { "type": "string", "enum": ["fit", "actual", "shrink", "custom", "multiple", "booklet", "poster"] },
-                "scale": { "type": "number", "exclusiveMinimum": 0 },
+                "layout": { "type": "string", "enum": ["fit", "actual", "shrink", "custom", "multiple", "booklet", "poster", "id-card", "repeat"], "description": "id-card places each pair of consecutive selected pages on a sheet, front above back. repeat fits copies of each page into pieces of the specified size, on separate sheets for each source page." },
+                "scale": { "type": "number", "exclusiveMinimum": 0, "description": "Percentage for custom, poster or id-card. id-card accepts 100 (default) or 195." },
                 "per_sheet": { "type": "integer", "minimum": 1, "maximum": 256 },
                 "cols": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Custom pages per sheet: columns across the sheet; give rows too, and no per_sheet." },
                 "rows": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Custom pages per sheet: rows down the sheet; give cols too, and no per_sheet." },
@@ -831,9 +831,13 @@ pub fn tools() -> Vec<ToolDef> {
                 "color_profile": { "type": "string", "description": "For color_management app: a name or file name from print_color_profiles, or the path of an RGB or grey ICC printer profile." },
                 "rendering_intent": { "type": "string", "enum": ["perceptual", "relative", "saturation", "absolute"], "description": "For color_management app: how colours the printer can't reach are mapped (default relative colorimetric)." },
                 "black_point_compensation": { "type": "boolean", "description": "For color_management app: map sRGB black onto the printer's darkest black, so shadows stay apart instead of clipping (default true; no effect with absolute)." },
-            }),
-            &["doc"],
-        )),
+            });
+            properties["swap_faces"] = json!({ "type": "boolean", "description": "With id-card, put the second page of each pair above the first." });
+            properties["piece_width_mm"] = json!({ "type": "number", "minimum": 1, "maximum": 5080, "description": "With repeat, the width in mm of a box that fits the original proportionally." });
+            properties["piece_height_mm"] = json!({ "type": "number", "minimum": 1, "maximum": 5080, "description": "With repeat, the height in mm of a box that fits the original proportionally." });
+            properties["piece_copies"] = json!({ "type": "integer", "minimum": 0, "maximum": 10000, "description": "With repeat, copies per source page. Zero or omitted fills one sheet per source page." });
+            schema(properties, &["doc"])
+        }),
         t("content_list", "List added content", "Text and images added with page_add_text/page_add_image (or Edit a PDF ▸ Add content), per page with a 1-based index, rect (points from the top-left of the page), and text style; text painted in gray or CMYK also has gray (its level) or cmyk ([c, m, y, k]).")
             .ro()
             .with(schema(json!({ "doc": doc() }), &["doc"])),

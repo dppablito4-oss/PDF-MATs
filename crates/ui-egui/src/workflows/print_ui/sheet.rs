@@ -31,6 +31,8 @@ pub(super) struct SheetInput<'a> {
     pub settings: &'a Result<print::Settings, String>,
     /// The laid-out sheets.
     pub sheets: &'a [Sheet],
+    /// Why the selected paper or layout cannot hold the requested pages.
+    pub layout_error: Option<&'a str>,
     /// Creep within its field's range was still too much for the booklet.
     pub too_much_creep: bool,
     /// The page box the preview drew last pass, in physical pixels; `None` before it is drawn.
@@ -47,7 +49,7 @@ pub(super) fn build(
     source: &dyn ThumbSource<PrintPage>,
     ctx: &egui::Context,
 ) -> (PrintSheet, Option<PanePager>) {
-    let SheetInput { d, sizes: _, labels: _, settings, sheets, too_much_creep, paper_px: _ } = input;
+    let SheetInput { d, settings, sheets, too_much_creep, layout_error, .. } = input;
     let count = sheets.len();
     let pager = PanePager { shown: d.sheet + 1, count, shown_label: None, back: d.sheet > 0, next: d.sheet + 1 < count, unit: PagerUnit::Sheet };
     let paper = vec2(d.paper_size().0 as f32, d.paper_size().1 as f32);
@@ -58,7 +60,7 @@ pub(super) fn build(
             lbl(tl!("The creep moves the innermost sheet's pages too far for this many pages. Reduce Creep.")),
             Label::default(),
         ),
-        (Ok(_), None) => PrintSheet::message(paper, lbl(tl!("No sheets")), Label::default()),
+        (Ok(_), None) => PrintSheet::message(paper, lbl(layout_error.map_or_else(|| tl!("No sheets"), |error| tl!(error))), Label::default()),
         (Ok(_), Some(shown)) => shown_sheet(input, shown, thumbs, source, ctx),
     };
     (sheet, Some(pager))

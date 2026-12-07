@@ -11786,6 +11786,29 @@ fn cut_stack_printing_through_tools() {
 }
 
 #[test]
+fn doc_print_saves_id_cards_and_fixed_size_repeated_sheets() {
+    let dir = workdir("print-composition");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    assert!(a.call("doc_print", &json!({ "doc": doc, "pages": "1", "layout": "id-card", "path": "unpaired.pdf" })).is_err());
+    assert!(!dir.join("unpaired.pdf").exists());
+
+    let card = ok(&mut a, "doc_print", json!({ "doc": doc, "pages": "1-2", "layout": "id-card", "scale": 195, "path": "card.pdf" }));
+    assert_eq!(card["sheets"], 1);
+    let repeated = ok(
+        &mut a,
+        "doc_print",
+        json!({ "doc": doc, "pages": "1-2", "layout": "repeat", "piece_width_mm": 50, "piece_height_mm": 50, "piece_copies": 13, "path": "repeat.pdf" }),
+    );
+    assert_eq!(repeated["sheets"], 4);
+    for (name, count) in [("card.pdf", 1), ("repeat.pdf", 4)] {
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        let pdf = pdfcraft_cos::Document::open(std::sync::Arc::new(bytes)).unwrap();
+        assert_eq!(pdfcraft_model::pages(&pdf).len(), count);
+    }
+}
+
+#[test]
 fn custom_pages_per_sheet_prints_the_grid_as_given() {
     // Two narrow pages side by side on portrait A4: 2 columns by 1 row (#6551).
     let dir = workdir("custom-grid");

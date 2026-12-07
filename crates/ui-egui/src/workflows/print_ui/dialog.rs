@@ -269,6 +269,7 @@ impl PdfCraftApp {
         let laid = settings_result.as_ref().ok().map(|s| print::layout(&sizes, s));
         // Creep within its field's range can still be too much for a thick booklet.
         let too_much_creep = d.handling == Handling::Booklet && d.creep > 0.0 && matches!(laid, Some(Err(_)));
+        let layout_error = laid.as_ref().and_then(|result| result.as_ref().err()).map(ToString::to_string);
         let sheets = laid.and_then(Result::ok).unwrap_or_default();
         d.sheet = d.sheet.min(sheets.len().saturating_sub(1));
 
@@ -281,12 +282,13 @@ impl PdfCraftApp {
             labels: &labels,
             settings: &settings_result,
             sheets: &sheets,
+            layout_error: layout_error.as_deref(),
             too_much_creep,
             paper_px,
         };
         let (sheet, pager) = sheet::build(input, &thumbs, &pages, ctx);
         // Print waits while the page range or another setting names no job.
-        let settings_valid = settings_result.is_ok();
+        let settings_valid = settings_result.is_ok() && layout_error.is_none();
         let d = &self.print_draft;
         let new_fields = body::fields_from_draft(d);
         let sections = body::build(d, &sizes, self.units, d.area.is_some(), no_printers);

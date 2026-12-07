@@ -108,6 +108,18 @@ pub enum Layout {
     Label {
         flip: bool,
     },
+    /// Two consecutive card faces on each sheet, front above back.
+    IdCard {
+        enlarged: bool,
+        swap_faces: bool,
+    },
+    /// Fit each source page proportionally inside a piece size in points. Zero copies fills
+    /// one sheet per source; explicit counts continue on additional sheets of that source.
+    Repeat {
+        width: f64,
+        height: f64,
+        copies: usize,
+    },
 }
 
 impl Default for Layout {

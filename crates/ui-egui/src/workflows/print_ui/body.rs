@@ -18,12 +18,14 @@ use crate::units::Unit;
 
 const WHICH: [(Which, &str); 5] =
     [(Which::All, "all"), (Which::Current, "current"), (Which::Range, "range"), (Which::Area, "area"), (Which::Selected, "selected")];
-const HANDLING: [(Handling, &str); 5] = [
+const HANDLING: [(Handling, &str); 7] = [
     (Handling::Size, "size"),
     (Handling::Poster, "poster"),
     (Handling::Multiple, "multiple"),
     (Handling::Booklet, "booklet"),
     (Handling::Label, "label"),
+    (Handling::IdCard, "id_card"),
+    (Handling::Repeat, "repeat"),
 ];
 const SUBSET: [(Subset, &str); 3] = [(Subset::All, "all"), (Subset::Odd, "odd"), (Subset::Even, "even")];
 const ORIENTATION: [(Orientation, &str); 3] =
@@ -132,6 +134,8 @@ fn handling_control(d: &PrintDraft) -> Param {
         (Handling::Booklet, lbl(tl!("Booklet"))),
         (Handling::Poster, lbl(tl!("Poster"))),
         (Handling::Label, lbl(tl!("Label"))),
+        (Handling::IdCard, lbl(tl!("ID card (DNI)"))),
+        (Handling::Repeat, lbl(tl!("Repeat at fixed size"))),
     ];
     if d.which == Which::Area {
         return choice("handling", lbl(tl!("Layout")), options(&HANDLING, vec![modes[0].clone()]), "size");
@@ -344,6 +348,33 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
     )));
     params.push(label(check("label_flip", lbl(tl!("Turn upside down (180°)")), d.label_flip)));
 
+    let id_card = on("id_card");
+    params.push(id_card(choice(
+        "id_card_scale",
+        lbl(tl!("Card scale")),
+        vec![("100".into(), lbl("100%")), ("195".into(), lbl("195%"))],
+        if d.id_card_enlarged { "195" } else { "100" },
+    )));
+    params.push(id_card(check("id_card_swap", lbl(tl!("Swap front and back")), d.id_card_swap)));
+    params.push(id_card(note(
+        "note.id_card",
+        tl!("Select each card's front and back as consecutive pages. Crop away any surrounding page before printing."),
+    )));
+
+    let repeat = on("repeat");
+    let piece_size = (1.0, 5080.0);
+    params.push(repeat(number("repeat_width_mm", lbl(tl!("Piece width")), piece_size, d.repeat_width_mm, 0.5, 2, UnitKind::Millimetres)));
+    params.push(repeat(number("repeat_height_mm", lbl(tl!("Piece height")), piece_size, d.repeat_height_mm, 0.5, 2, UnitKind::Millimetres)));
+    params.push(repeat(Param::new(
+        "repeat_copies",
+        lbl(tl!("Copies per source page")),
+        ParamKind::number(Some(0.0), Some(10_000.0), d.repeat_copies as f64, 1.0, 0),
+    )));
+    params.push(repeat(note(
+        "note.repeat",
+        tl!("Each page fits proportionally inside the specified dimensions. Set copies to 0 to fill one sheet per source page."),
+    )));
+
     params.push(poster(number("poster_scale", row_label(tl!("Tile scale:")), (10.0, 1000.0), d.poster_scale, 1.0, 0, UnitKind::Percent)));
     params.push(poster(number("overlap", row_label(tl!("Overlap:")), (0.0, 144.0), d.overlap, 1.0, 0, UnitKind::Points)));
     params.push(poster(check("cut_marks", lbl(tl!("Cut marks")), d.cut_marks)));
@@ -445,6 +476,11 @@ pub(super) fn fields_from_draft(d: &PrintDraft) -> DialogFields {
     f.set("overlap", d.overlap);
     f.set("cut_marks", d.cut_marks);
     f.set("label_flip", d.label_flip);
+    f.set("id_card_scale", if d.id_card_enlarged { "195" } else { "100" });
+    f.set("id_card_swap", d.id_card_swap);
+    f.set("repeat_width_mm", d.repeat_width_mm);
+    f.set("repeat_height_mm", d.repeat_height_mm);
+    f.set("repeat_copies", d.repeat_copies as f64);
     f.set("orientation", id_of(&ORIENTATION, d.orientation));
     f.set("content", id_of(&CONTENT, d.content));
     f.set("as_image", d.as_image);
@@ -599,6 +635,31 @@ pub(super) fn draft_from_fields(d: &mut PrintDraft, f: &DialogFields, edited: &[
         && let Some(v) = f.bool("label_flip")
     {
         d.label_flip = v;
+    }
+    if on("id_card_scale")
+        && let Some(scale @ ("100" | "195")) = text("id_card_scale")
+    {
+        d.id_card_enlarged = scale == "195";
+    }
+    if on("id_card_swap")
+        && let Some(v) = f.bool("id_card_swap")
+    {
+        d.id_card_swap = v;
+    }
+    if on("repeat_width_mm")
+        && let Some(v) = num("repeat_width_mm")
+    {
+        d.repeat_width_mm = v;
+    }
+    if on("repeat_height_mm")
+        && let Some(v) = num("repeat_height_mm")
+    {
+        d.repeat_height_mm = v;
+    }
+    if on("repeat_copies")
+        && let Some(v) = num("repeat_copies")
+    {
+        d.repeat_copies = v.round().clamp(0.0, 10_000.0) as usize;
     }
     if on("orientation")
         && let Some(v) = text("orientation").and_then(|t| value_of(&ORIENTATION, t))

@@ -406,6 +406,30 @@ fn print_dialog_lays_out_sheets_and_saves_a_pdf() {
     assert_eq!(pdfcraft_model::pages(&doc).len(), 1);
 }
 
+#[test]
+fn print_dialog_previews_and_saves_fixed_size_composition() {
+    let mut h = harness();
+    h.open();
+    h.pick(None);
+    h.settle();
+    h.set("handling", json!("id_card"));
+    assert!(h.query_by_label_contains("needs two pages per card").is_some());
+    assert!(h.get_by_role_and_label(Role::Button, "Save as PDF").accesskit_node().is_disabled());
+
+    h.set("handling", json!("repeat"));
+    h.set("repeat_width_mm", json!(500.0));
+    assert!(h.query_by_label_contains("The piece does not fit").is_some());
+    h.set("repeat_width_mm", json!(50.0));
+    h.set("repeat_height_mm", json!(50.0));
+    h.set("repeat_copies", json!(13));
+    assert_eq!(h.pager(), (1, 2));
+    assert!(!h.get_by_role_and_label(Role::Button, "Save as PDF").accesskit_node().is_disabled());
+    h.ok();
+    assert!(!h.is_open());
+    let doc = pdfcraft_cos::Document::open(h.saved(0)).unwrap();
+    assert_eq!(pdfcraft_model::pages(&doc).len(), 2);
+}
+
 /// Pages picked beforehand are what the dialog offers to print (Acrobat's "Selected pages").
 #[test]
 fn print_dialog_prints_the_selected_pages() {

@@ -371,8 +371,35 @@ impl Automation {
                 overlap: a.opt_num("overlap")?.unwrap_or(18.0),
                 cut_marks: a.opt_bool("cut_marks")?.unwrap_or(true),
             },
+            "id-card" => {
+                let enlarged = match a.opt_num("scale")?.unwrap_or(100.0) {
+                    100.0 => false,
+                    195.0 => true,
+                    _ => return Err(bad("id-card scale must be 100 or 195")),
+                };
+                Layout::IdCard { enlarged, swap_faces: a.opt_bool("swap_faces")?.unwrap_or(false) }
+            }
+            "repeat" => {
+                let size = |key| {
+                    a.opt_num(key)?
+                        .filter(|v| (1.0..=5080.0).contains(v))
+                        .map(|mm| mm * (72.0 / 25.4))
+                        .ok_or_else(|| bad(format!("repeat needs {key} between 1 and 5080")))
+                };
+                let copies = a.opt_int("piece_copies")?.unwrap_or(0);
+                if !(0..=10_000).contains(&copies) {
+                    return Err(bad("piece_copies must be between 0 and 10000"));
+                }
+                Layout::Repeat { width: size("piece_width_mm")?, height: size("piece_height_mm")?, copies: copies as usize }
+            }
             l => Layout::Size(print::names::parse_size_mode(l, 100.0).ok_or_else(|| bad(format!("unknown layout {l:?}")))?),
         };
+        if !matches!(layout, Layout::Repeat { .. }) && ["piece_width_mm", "piece_height_mm", "piece_copies"].iter().any(|key| a.get(key).is_some()) {
+            return Err(bad("piece_width_mm, piece_height_mm and piece_copies need layout repeat"));
+        }
+        if !matches!(layout, Layout::IdCard { .. }) && a.get("swap_faces").is_some() {
+            return Err(bad("swap_faces needs layout id-card"));
+        }
         let marks = printer_marks(a, &layout, &self.doc(a)?.name, self.session.today())?;
         let printer = a.opt_str("printer")?;
         // The printer whose driver a booklet's both sides were decided for. The job goes to it by
