@@ -108,7 +108,7 @@ fn unit_kind(unit: Unit) -> UnitKind {
 fn button_row(key: &str, label: Label, buttons: Vec<(&'static str, Label, bool, Option<Label>)>) -> Param {
     Param::custom(key, label, move |ui, _, cx| {
         let mut last = None;
-        Row::new().show(ui, |ui, _| {
+        Row::new().wrap(true).show(ui, |ui, _| {
             for (id, text, enabled, tip) in &buttons {
                 let mut button = Button::new(text.clone()).enabled(*enabled).id_salt(*id);
                 if let Some(tip) = tip {
@@ -126,7 +126,7 @@ fn button_row(key: &str, label: Label, buttons: Vec<(&'static str, Label, bool, 
     .full_width()
 }
 
-/// Keep the composition choice on one row, including when controls are translated.
+/// Show the available compositions together, wrapping long translated labels as needed.
 fn handling_control(d: &PrintDraft) -> Param {
     let modes = vec![
         (Handling::Size, lbl(tl!("Single page"))),
@@ -138,9 +138,11 @@ fn handling_control(d: &PrintDraft) -> Param {
         (Handling::Repeat, lbl(tl!("Repeat at fixed size"))),
     ];
     if d.which == Which::Area {
-        return choice("handling", lbl(tl!("Layout")), options(&HANDLING, vec![modes[0].clone()]), "size");
+        return Param::new("handling", lbl(tl!("Layout")), ParamKind::radio(options(&HANDLING, vec![modes[0].clone()]), Some("size".into())))
+            .options_in_row();
     }
-    choice("handling", lbl(tl!("Layout")), options(&HANDLING, modes), id_of(&HANDLING, d.handling))
+    Param::new("handling", lbl(tl!("Layout")), ParamKind::radio(options(&HANDLING, modes), Some(id_of(&HANDLING, d.handling).to_owned())))
+        .options_in_row()
 }
 
 /// The dialog's sections for this draft. `has_area` offers the selected area; `no_printers` says the spooler listed
@@ -201,12 +203,27 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
     if d.paper_is_custom() {
         buttons.push(("paper.remove", lbl(tl!("Remove")), true, Some(lbl(tl!("Take this paper size off the list")))));
     }
-    buttons.push(("paper.setup", lbl(tl!("Page Setup…")), has_printer && spool::HAS_PRINTER_PREFERENCES, Some(lbl(page_setup_tip))));
+    // Keep the actions on two short rows so translated captions remain usable in the
+    // dialog's bounded settings column without horizontal scrolling.
+    let mut setup_buttons = vec![("paper.setup", lbl(tl!("Page Setup…")), has_printer && spool::HAS_PRINTER_PREFERENCES, Some(lbl(page_setup_tip)))];
     let source = sizes.get(d.current_page).copied();
     if let Some(source) = source {
-        buttons.push(("paper.match", lbl(tl!("Match page at 100%")), d.matching_paper(source).is_some(), None));
+        setup_buttons.push(("paper.match", lbl(tl!("Match page at 100%")), d.matching_paper(source).is_some(), None));
     }
-    let mut params = vec![paper, button_row("paper_actions", Label::default(), buttons)];
+    let orientation = options(
+        &ORIENTATION,
+        vec![
+            (Orientation::Auto, lbl(tl!("Auto portrait/landscape"))),
+            (Orientation::Portrait, lbl(tl!("Portrait"))),
+            (Orientation::Landscape, lbl(tl!("Landscape"))),
+        ],
+    );
+    let mut params = vec![
+        paper,
+        choice("orientation", row_label(tl!("Orientation:")), orientation, id_of(&ORIENTATION, d.orientation)),
+        button_row("paper_actions", Label::default(), buttons),
+        button_row("paper_setup_actions", Label::default(), setup_buttons),
+    ];
 
     let sides = (0.0, crate::print_paper::MAX_SIDE * units.per_point());
     let kind = unit_kind(units);
@@ -245,7 +262,7 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
             tl!("No printers were found. Check that the printer is installed and the print spooler is running, then open Print again."),
         ));
     }
-    PrintSection::new(lbl(tl!("Paper")), params).untitled()
+    PrintSection::new(lbl(tl!("Paper")), params)
 }
 
 /// The paper the custom row has typed, when the paper list would take it.
@@ -316,7 +333,8 @@ fn pages_section(d: &PrintDraft, count: usize, units: Unit, has_area: bool) -> P
     PrintSection::new(
         lbl(tl!("Pages to Print")),
         vec![
-            choice("which", lbl(tl!("Range")), options(&WHICH, which), id_of(&WHICH, d.which)),
+            Param::new("which", lbl(tl!("Range")), ParamKind::radio(options(&WHICH, which), Some(id_of(&WHICH, d.which).to_owned())))
+                .stacked_options(),
             // Typed text, not a from-to range: it reads page labels ("iii", "1-4").
             Param::new("range", lbl(tl!("Pages")), ParamKind::text(d.range.clone())).hint(lbl(format!("1-{count}"))).visible_when("which", "range"),
             choice("subset", row_label(tl!("More options:")), subset, id_of(&SUBSET, d.subset)),
@@ -336,7 +354,9 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
         ("shrink".to_owned(), lbl(tl!("Shrink oversized pages"))),
         ("custom".to_owned(), row_label(tl!("Custom scale:"))),
     ];
-    params.push(size(choice("size", lbl(tl!("Scale")), sizing, print::names::size_mode(d.size))));
+    params.push(size(
+        Param::new("size", lbl(tl!("Scale")), ParamKind::radio(sizing, Some(print::names::size_mode(d.size).to_owned()))).stacked_options(),
+    ));
     let scale = (*CUSTOM_SCALE.start(), *CUSTOM_SCALE.end());
     params.push(size(
         number("custom_scale", lbl(tl!("Custom scale")), scale, d.custom_scale, 1.0, 0, UnitKind::Percent).visible_when("size", "custom"),
@@ -424,15 +444,6 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
         ))),
     ));
 
-    let orientation = options(
-        &ORIENTATION,
-        vec![
-            (Orientation::Auto, lbl(tl!("Auto portrait/landscape"))),
-            (Orientation::Portrait, lbl(tl!("Portrait"))),
-            (Orientation::Landscape, lbl(tl!("Landscape"))),
-        ],
-    );
-    params.push(choice("orientation", row_label(tl!("Orientation:")), orientation, id_of(&ORIENTATION, d.orientation)));
     PrintSection::new(lbl(tl!("Page Sizing & Handling")), params)
 }
 

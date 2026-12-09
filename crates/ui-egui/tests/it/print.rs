@@ -465,6 +465,18 @@ fn print_dialog_prints_the_selected_pages() {
 }
 
 #[test]
+fn print_range_radio_works_with_keyboard() {
+    use pdfcraft_ui_egui::PrintWhich;
+    let mut h = harness();
+    h.open();
+    h.get_by_role_and_label(Role::RadioButton, "Current page").focus();
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.which, PrintWhich::Current);
+    assert_eq!(h.get_by_role_and_label(Role::RadioButton, "Current page").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+}
+
+#[test]
 fn invalid_ranges_are_explained_in_the_preview() {
     let mut h = harness();
     h.open();

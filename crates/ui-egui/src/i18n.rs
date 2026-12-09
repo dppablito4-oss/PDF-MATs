@@ -557,7 +557,45 @@ pub fn key_name(s: &str) -> &str {
 
 /// Translate an English UI string; unknown strings come back unchanged.
 pub fn tr(lang: Lang, s: &str) -> &str {
+    // PDF-MATs adds print layouts that are not yet in the pinned upstream catalog.
+    // Prefer the shared catalog when it gains these entries.
+    if lang.code() == "es" && lang.i18n().get(lang.lang, "", s).is_none() {
+        if let Some(text) = spanish_print_fallback(s) {
+            return text;
+        }
+    }
     lang.i18n().t(lang.lang, s)
+}
+
+fn spanish_print_fallback(s: &str) -> Option<&'static str> {
+    Some(match s {
+        "Card scale" => "Escala del DNI",
+        "Copies per source page" => "Copias por página original",
+        "Creep:" => "Desplazamiento:",
+        "Custom scale" => "Escala personalizada",
+        "Detecting paper…" => "Detectando papel…",
+        "Each page fits proportionally inside the specified dimensions. Set copies to 0 to fill one sheet per source page." => {
+            "Cada página se ajusta proporcionalmente a las medidas indicadas. Introduce 0 copias para llenar una hoja por página original."
+        }
+        "ID card (DNI)" => "Documento de identidad (DNI)",
+        "Moves each sheet's pages toward the fold by this much more than the sheet outside it, so the margins match once the booklet is folded and trimmed." => {
+            "Desplaza las páginas hacia el pliegue para que los márgenes coincidan al doblar y recortar el folleto."
+        }
+        "Page Setup…" => "Configurar página…",
+        "Page setup dialog is not available on this system." => "La configuración de página no está disponible en este sistema.",
+        "Piece height" => "Alto de la pieza",
+        "Piece width" => "Ancho de la pieza",
+        "Repeat at fixed size" => "Repetir a medida fija",
+        "Select each card's front and back as consecutive pages. Crop away any surrounding page before printing." => {
+            "Selecciona el anverso y el reverso de cada documento como páginas consecutivas. Recorta el fondo antes de imprimir."
+        }
+        "Selects paper size and orientation from the printer driver. For paper tray, print quality or other driver defaults, use Properties…" => {
+            "Elige el tamaño de papel y la orientación del controlador. Para la bandeja, la calidad u otros ajustes, usa Propiedades…"
+        }
+        "Swap front and back" => "Intercambiar anverso y reverso",
+        "The printer's paper sizes are still being read" => "Se están leyendo los tamaños de papel de la impresora",
+        _ => return None,
+    })
 }
 
 /// How the layers below say their own sentences in the current language.

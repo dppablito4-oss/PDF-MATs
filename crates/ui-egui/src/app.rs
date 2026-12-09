@@ -598,15 +598,14 @@ impl PdfCraftApp {
         static SIZES: std::sync::OnceLock<Arc<craft::theme::AppSizes>> = std::sync::OnceLock::new();
         let sizes = SIZES.get_or_init(|| {
             let mut sizes = craft::theme::AppSizes::default();
-            // PdfCraft's shapes and sizes from before the framework port (v0.22.0's `theme.rs`), over the
-            // framework's Comfortable set: buttons with 6-point corners rather than pills, windows with 10-point
-            // corners, 13-point button labels, 11-point small text and 8 points between neighbouring controls.
+            // Compact, understated desktop controls with a small corner radius, while retaining
+            // readable labels and spacing in the framework's Comfortable density.
             // They go in the Comfortable section only, so Compact keeps the framework's own tighter set.
             for (path, value) in [
                 ("typography.display.size", 24.0),
                 ("typography.display.line_height", 29.0),
-                ("radius.button", 6.0),
-                ("radius.window", 10.0),
+                ("radius.button", 3.0),
+                ("radius.window", 3.0),
                 ("typography.label.size", 13.0),
                 ("typography.caption.size", 11.0),
                 ("space.gap.item", 8.0),

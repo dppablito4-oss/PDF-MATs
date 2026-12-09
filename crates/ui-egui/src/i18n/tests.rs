@@ -2,6 +2,14 @@ use super::*;
 
 const JA: fn() -> Lang = || Lang::from_code("ja").expect("ja registered");
 
+#[test]
+fn spanish_print_labels_use_local_fallback_only_when_missing() {
+    let spanish = fixture_lang("es", "\tCard scale\tEscala de tarjeta\n");
+    assert_eq!(tr(spanish, "Card scale"), "Escala de tarjeta");
+    assert_eq!(tr(spanish, "Repeat at fixed size"), "Repetir a medida fija");
+    assert_eq!(tr(Lang::EN, "Repeat at fixed size"), "Repeat at fixed size");
+}
+
 /// Skips a test that needs the embedded catalogs when none were embedded (`CRAFT_I18N_DIR`
 /// unset): the interface is then English only.
 macro_rules! needs_catalogs {
