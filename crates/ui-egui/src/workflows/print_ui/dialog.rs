@@ -1,16 +1,18 @@
-//! Opening the Print dialog and running it each pass: the draft is the model, `HostedPrint` is the dialog over it.
+//! Opening the Print dialog and running it each pass: the draft is the model, `PdfPrintDialog` is the dialog over it.
 
-use craft::print::ui::{Destination, DriverControls, Duplex as UiDuplex, HostedPrint, PrintLayout, Settings, State};
+use craft::print::ui::{Destination, Duplex as UiDuplex, Settings, State};
 use craft_ui::patterns::form_dialogs::PagerStep;
 use craft_ui::primitives::{ThumbnailOptions, Thumbnails};
 use craft_ui::runtime::env::Label;
 use pdfcraft_engine::print::{self, spool};
 
+use super::compact_dialog::{CompactPrintView, DriverOptionGroup, DriverOptionItem, PdfPrintDialog};
 use super::draft::{Handling, PrintDraft, Which};
 use super::sheet::SheetInput;
 use super::{PREVIEW_MAX_SIDE, PrintStart, body, default_printer, listed_printers, offered, offered_printers, sheet, still_looking};
 use crate::PdfCraftApp;
 use crate::canvas::pictures::{DocPages, PrintPage};
+use crate::units::Unit;
 
 fn duplex_to_ui(duplex: Option<spool::Duplex>) -> Option<UiDuplex> {
     duplex.map(|d| match d {
@@ -139,8 +141,8 @@ impl PdfCraftApp {
         let fields = body::fields_from_draft(&self.print_draft);
         let no_printers = state.printers.is_empty() && !state.discovering();
         let sections = body::build(&self.print_draft, &sizes, self.units, self.print_draft.area.is_some(), no_printers);
-        let mut dialog = HostedPrint::new(state, fields, sections).layout(PrintLayout::Document).held_ok();
-        dialog.set_driver(DriverControls::Properties);
+        let mut dialog = PdfPrintDialog::new(state, fields, sections).held_ok();
+        dialog.set_view(build_view(&self.print_draft, &sizes, self.units, self.print_draft.area.is_some(), no_printers));
         // A long fleet: the printer list searches, Save as PDF stays at its end (production 0c39992c9).
         dialog.set_printer_search(true);
         // PLAN: assumed `dialogs::host::open<D: StackDialog>(app: &mut PdfCraftApp, dialog: D)` (pdf-dialogs-w4).
@@ -166,19 +168,19 @@ impl PdfCraftApp {
     /// A list already being read is the fresh one (the dialog's first pass asks too, as `State::refresh` refuses to
     /// while it discovers): reading again would replace the job that owns the dialog's receiver.
     fn refresh_printers(&mut self) {
-        if self.dialogs.get::<HostedPrint>().is_some_and(|dialog| dialog.state().discovering()) {
+        if self.dialogs.get::<PdfPrintDialog>().is_some_and(|dialog| dialog.state().discovering()) {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.printer_source.is_some() {
             let receiver = self.list_printers();
-            if let Some(dialog) = self.dialogs.get_mut::<HostedPrint>() {
+            if let Some(dialog) = self.dialogs.get_mut::<PdfPrintDialog>() {
                 dialog.listen(receiver);
             }
             return;
         }
         let printers = self.sync_listed();
-        if let Some(dialog) = self.dialogs.get_mut::<HostedPrint>() {
+        if let Some(dialog) = self.dialogs.get_mut::<PdfPrintDialog>() {
             dialog.state_mut().printers = printers;
         }
     }
@@ -197,19 +199,19 @@ impl PdfCraftApp {
     /// `body::fields_from_draft`; the printer is `settings.destination`.
     pub(crate) fn print_pass(&mut self, ctx: &egui::Context) {
         let Some((_, id)) = self.active_ids() else {
-            self.dialogs.cancel::<HostedPrint>(ctx);
+            self.dialogs.cancel::<PdfPrintDialog>(ctx);
             return;
         };
-        let Some(dialog) = self.dialogs.get_mut::<HostedPrint>() else { return };
+        let Some(dialog) = self.dialogs.get_mut::<PdfPrintDialog>() else { return };
         let refresh = dialog.take_refresh();
         let settings = dialog.state().settings.clone();
         let chosen = dialog.take_printer_chosen();
-        let edited = dialog.requests_mut().take_edited();
+        let edited = dialog.take_edited();
         let fields = dialog.fields_mut().clone();
         let action = dialog.take_action();
-        // PLAN: assumed HostedPrint::take_settings_clicked(&mut self) -> bool (F-1)
         let settings_clicked = dialog.take_settings_clicked();
         let step = dialog.take_preview_step();
+        let sheet_jump = dialog.take_sheet_jump();
         let paper_px = dialog.take_paper_px();
         let ok = dialog.take_ok();
         let no_printers = dialog.state().printers.is_empty() && !dialog.state().discovering();
@@ -254,6 +256,9 @@ impl PdfCraftApp {
             self.toggle_driver_options();
         }
         let d = &mut self.print_draft;
+        if let Some(target) = sheet_jump {
+            d.sheet = target;
+        }
         match step {
             Some(PagerStep::Back) => d.sheet = d.sheet.saturating_sub(1),
             Some(PagerStep::Next) => d.sheet = d.sheet.saturating_add(1),
@@ -292,9 +297,10 @@ impl PdfCraftApp {
         let d = &self.print_draft;
         let new_fields = body::fields_from_draft(d);
         let sections = body::build(d, &sizes, self.units, d.area.is_some(), no_printers);
+        let view = build_view(d, &sizes, self.units, d.area.is_some(), no_printers);
         let (duplex, booklet) = (duplex_to_ui(d.duplex), d.handling == Handling::Booklet);
 
-        let Some(dialog) = self.dialogs.get_mut::<HostedPrint>() else { return };
+        let Some(dialog) = self.dialogs.get_mut::<PdfPrintDialog>() else { return };
         let rows = dialog.fields_mut();
         for (key, value) in new_fields.iter() {
             if rows.get(key) != Some(value) {
@@ -304,6 +310,7 @@ impl PdfCraftApp {
         // `apply_setup` can change two-sided; the dialog's other settings were just read from it.
         dialog.state_mut().settings.duplex = duplex;
         dialog.set_sections(sections);
+        dialog.set_view(view);
         dialog.set_sheet(sheet);
         dialog.set_preview_pager(pager);
         dialog.set_duplex_by_layout(booklet);
@@ -326,14 +333,14 @@ impl PdfCraftApp {
     pub(super) fn show_chosen_printer(&mut self) {
         let Some(printer) = self.print_draft.printer.clone() else { return };
         let duplex = duplex_to_ui(self.print_draft.duplex);
-        let Some(dialog) = self.dialogs.get_mut::<HostedPrint>() else { return };
+        let Some(dialog) = self.dialogs.get_mut::<PdfPrintDialog>() else { return };
         let settings = &mut dialog.state_mut().settings;
         settings.destination = Destination::Printer(printer);
         settings.duplex = duplex;
     }
 
     fn answer_print(&mut self, answer: Result<(), Label>) {
-        if let Some(dialog) = self.dialogs.get_mut::<HostedPrint>() {
+        if let Some(dialog) = self.dialogs.get_mut::<PdfPrintDialog>() {
             dialog.answer_ok(answer);
         }
     }
@@ -425,3 +432,86 @@ impl PdfCraftApp {
 
 /// A page's width and height in points.
 type PageSize = (f64, f64);
+
+/// Builds the read-only view snapshot that [`PdfPrintDialog`] renders on this pass.
+fn build_view(d: &PrintDraft, sizes: &[PageSize], units: Unit, has_area: bool, no_printers: bool) -> CompactPrintView {
+    let source = sizes.get(d.current_page).copied();
+    let source_page_label = source.map(|s| crate::i18n::fmt(tl!("PDF page: {size}"), &[("size", &units.size(s.0, s.1))]));
+    let area_label = if let (true, Some((page, a))) = (has_area, d.area) {
+        Some(crate::i18n::fmt(
+            tl!("Selected area (page {page}, {size})"),
+            &[("page", &(page + 1).to_string()), ("size", &units.size(a[2] - a[0], a[3] - a[1]))],
+        ))
+    } else {
+        None
+    };
+
+    let mut papers: Vec<(String, String)> = d.papers.iter().map(|(name, _)| (name.clone(), tl!(name).to_owned())).collect();
+    let papers_separator = (!d.custom_papers.is_empty()).then_some(papers.len());
+    papers.extend(d.custom_papers.iter().map(|p| (p.name.clone(), format!("{} ({})", p.name, units.size(p.width, p.height)))));
+
+    let browser = d.printer.as_deref() == Some(crate::web_print::BROWSER_PRINTER);
+    let has_printer = d.printer.is_some() && !browser;
+    let page_setup_tip = if spool::HAS_PRINTER_PREFERENCES {
+        tl!("Selects paper size and orientation from the printer driver. For paper tray, print quality or other driver defaults, use Properties…")
+    } else {
+        tl!("Page setup dialog is not available on this system.")
+    }
+    .to_owned();
+
+    let driver_loading = d.driver_options.is_none() && d.driver_options_loading.is_some();
+    let mut driver_groups = Vec::new();
+    if let Some((_, driver)) = &d.driver_options {
+        for chunk in driver.chunk_by(|a, b| a.group == b.group) {
+            let group = chunk.first().map_or_else(String::new, |o| o.group.clone());
+            let options = chunk
+                .iter()
+                .map(|o| DriverOptionItem { field_key: format!("driver.{}", o.key), label: o.label.clone(), choices: o.choices.clone() })
+                .collect();
+            driver_groups.push(DriverOptionGroup { group, options });
+        }
+    }
+
+    let mut status_notes = Vec::new();
+    if d.printer_two_sided() == Some(false) {
+        status_notes.push(
+            tl!("This printer's driver doesn't take two-sided settings from other programs, so its own setting applies. Change it in Properties…")
+                .to_owned(),
+        );
+    }
+    if let Some(e) = &d.driver_error {
+        status_notes.push(crate::i18n::fmt(tl!("Couldn't open the printer's preferences: {e}"), &[("e", e)]));
+    }
+    if no_printers {
+        status_notes.push(
+            tl!("No printers were found. Check that the printer is installed and the print spooler is running, then open Print again.").to_owned(),
+        );
+    }
+
+    CompactPrintView {
+        page_count: sizes.len(),
+        source_page_label,
+        has_area,
+        area_label,
+        selected_count: d.selected.len(),
+        papers,
+        papers_separator,
+        papers_loading: d.papers_loading(),
+        paper_is_custom: d.paper_is_custom(),
+        custom_open: d.custom_new.is_some(),
+        custom_accepted: body::typed_custom_paper(d, units).is_some(),
+        paper_match_available: source.is_some(),
+        paper_match_enabled: source.is_some_and(|s| d.matching_paper(s).is_some()),
+        page_setup_enabled: has_printer && spool::HAS_PRINTER_PREFERENCES,
+        page_setup_tip,
+        driver_open: d.show_driver_options,
+        driver_loading,
+        driver_has_choices: !d.driver_choices.is_empty(),
+        driver_groups,
+        status_notes,
+        unit_suffix: units.label().to_owned(),
+        unit_decimals: units.decimals(),
+        unit_speed: units.speed(),
+        max_custom_side: crate::print_paper::MAX_SIDE * units.per_point(),
+    }
+}

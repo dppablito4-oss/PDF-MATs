@@ -131,8 +131,9 @@ impl CanvasTool for EditTextTool<'_> {
                 }
                 let had_objects = self.session.objects.count() > 0;
                 self.session.objects.clear();
+                let had_image = self.session.image_selection.take().is_some();
                 let deselected = crate::content_ui::deselect(self.session);
-                had_objects || deselected
+                had_objects || had_image || deselected
             }
             _ => false,
         }

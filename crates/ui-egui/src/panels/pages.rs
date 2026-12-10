@@ -3,8 +3,8 @@ use super::{Nav, PdfCraftApp};
 use craft::behavior::{GesturePhase, IconId};
 use craft::keymap::CommandRef;
 use craft::pages::ui::{PageThumbnails, ThumbnailArrangement, ThumbnailEvent, moved_page};
-use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Props, Show, ShowContainer};
+use craft::ui::buttons::{IconButton, PressFocus};
+use craft::ui::contract::{Gap, Props, Show, ShowContainer};
 use craft::ui::display::Text;
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem, PanelRow};
@@ -33,7 +33,7 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let Some(view) = app.views.get_mut(index) else { return result };
 
     if app.compact_chrome {
-        Row::new().wrap(true).show(ui, |ui, _| {
+        Row::new().gap(Gap::Tight).wrap(true).show(ui, |ui, _| {
             for id in [
                 "page.insert",
                 "page.insert_blank",
@@ -46,7 +46,7 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
                 "page.delete",
             ] {
                 if let Some(spec) = pdfcraft_engine::commands::command(id) {
-                    IconButton::command(IconId::new(spec.icon), id).show(ui);
+                    IconButton::command(IconId::new(spec.icon), id).press_focus(PressFocus::Keep).show(ui);
                 }
             }
         });

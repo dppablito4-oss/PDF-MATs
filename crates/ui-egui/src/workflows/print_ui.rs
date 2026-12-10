@@ -8,17 +8,18 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::host::queue::{JobQueue, Priority, QueueOptions, QueueOrder};
 use craft::host::{Jobs, Wake};
-use craft::print::ui::HostedPrint;
 use pdfcraft_engine::print::{self, Binding, BookletSubset, Content, Layout, Orientation, PageOrder, SizeMode, Subset, spool};
 
 use crate::PdfCraftApp;
 
 mod body;
+mod compact_dialog;
 mod dialog;
 mod draft;
 mod setups;
 mod sheet;
 
+pub use compact_dialog::PdfPrintDialog;
 pub use draft::{CUSTOM_SCALE, Handling, IMAGE_DPI, PrintDraft, Which};
 pub use setups::PrinterSetup;
 pub(crate) use setups::{from_json as setups_from_json, to_json as setups_to_json};
@@ -494,7 +495,7 @@ impl PdfCraftApp {
         while let Some(done) = self.print_tasks.two_sided.try_recv() {
             self.print_draft.two_sided.insert(done.key, done.result);
         }
-        if !self.dialogs.is_open::<HostedPrint>() {
+        if !self.dialogs.is_open::<PdfPrintDialog>() {
             return;
         }
         let Some(source) = self.two_sided_source.clone() else { return };
@@ -526,7 +527,7 @@ impl PdfCraftApp {
     /// PDF without a preset path answers [`PrintStart::Picking`] once the save picker is showing;
     /// the file is written when the user has chosen where, and that write answers the held OK.
     pub fn print_now(&mut self, ctx: &egui::Context) -> Result<PrintStart, String> {
-        let discovering = self.dialogs.get::<HostedPrint>().is_some_and(|p| p.state().discovering());
+        let discovering = self.dialogs.get::<PdfPrintDialog>().is_some_and(|p| p.state().discovering());
         if still_looking(&self.print_draft, discovering) || self.print_draft.papers_loading() {
             return Err(tl!("Looking for printers…").to_string());
         }
@@ -696,7 +697,7 @@ impl PdfCraftApp {
                 craft::host::Picked::Unavailable(reason) => Err(reason),
                 picked => match picked.first_path() {
                     None => {
-                        if let Some(print) = app.dialogs.get_mut::<HostedPrint>() {
+                        if let Some(print) = app.dialogs.get_mut::<PdfPrintDialog>() {
                             print.release_ok();
                         }
                         return;
@@ -714,7 +715,7 @@ impl PdfCraftApp {
                     },
                 },
             };
-            if let Some(print) = app.dialogs.get_mut::<HostedPrint>() {
+            if let Some(print) = app.dialogs.get_mut::<PdfPrintDialog>() {
                 print.answer_ok(answer.map_err(Into::into));
             }
         });

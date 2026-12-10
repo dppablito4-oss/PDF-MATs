@@ -351,7 +351,11 @@ fn box_controls(
             return edit;
         }
     }
-    // `shown.discard` (Escape with no drag) is ignored: a selected picture has no Escape outside crop mode.
+    if shown.discard {
+        session.image_selection = None;
+        crate::content_ui::deselect(session);
+        return edit;
+    }
     let Some(s) = session.image_selection.as_mut() else { return edit };
     s.paper = None;
     let Some(textures) = s.preview.as_ref() else { return edit };

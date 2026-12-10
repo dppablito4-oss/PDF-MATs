@@ -1217,7 +1217,7 @@ fn marquee_zoom_and_snapshot() {
 /// Print area… opens Print on just that area (Fit to paper), and Save as image… writes a PNG.
 #[test]
 fn a_snapshot_area_prints_alone_or_saves_as_an_image() {
-    use craft::print::ui::HostedPrint;
+    use pdfcraft_ui_egui::PdfPrintDialog;
     use pdfcraft_ui_egui::PrintWhich;
     use pdfcraft_ui_egui::canvas::Fit;
     let dir = std::env::temp_dir().join(format!("pdfcraft-area-{}", std::process::id()));
@@ -1243,7 +1243,7 @@ fn a_snapshot_area_prints_alone_or_saves_as_an_image() {
     // Print area… opens Print on that area alone.
     h.get_by_label("Print area…").click();
     h.run_steps(4);
-    assert!(h.state().dialogs.is_open::<HostedPrint>());
+    assert!(h.state().dialogs.is_open::<PdfPrintDialog>());
     assert_eq!(h.state().print_draft.which, PrintWhich::Area);
     h.get_by_label_contains("Selected area (page 1,");
     let ctx_h = h.ctx.clone();
@@ -1253,7 +1253,7 @@ fn a_snapshot_area_prints_alone_or_saves_as_an_image() {
     h.get_by_label("Save as PDF").click();
     assert!(crate::support::step_until(&mut h, |_| files.file(&dir.join("area.pdf")).is_some()), "the PDF is written");
     h.run_steps(4);
-    assert!(!h.state().dialogs.is_open::<HostedPrint>());
+    assert!(!h.state().dialogs.is_open::<PdfPrintDialog>());
     let out = pdfcraft_cos::Document::open(std::sync::Arc::new(files.file(&dir.join("area.pdf")).expect("saved"))).unwrap();
     assert_eq!(pdfcraft_model::pages(&out).len(), 1, "one sheet for the area");
     // The next Print is for pages again.

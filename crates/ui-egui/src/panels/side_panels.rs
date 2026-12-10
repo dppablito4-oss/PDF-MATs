@@ -637,6 +637,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(d, _)| *d == id));
     let listed = |panel: &PanelId| match panel {
         PanelId::Pages | PanelId::Bookmarks => true,
+        PanelId::Comments | PanelId::Attachments if app.compact_chrome => true,
         _ if app.compact_chrome => workspace.layout().panel_state(panel) == PanelState::Front,
         PanelId::Accessibility => checked || open == Some(*panel),
         PanelId::Search | PanelId::Compare => open == Some(*panel),

@@ -1,11 +1,11 @@
 //! Edit ▸ Take a Snapshot (drag a rectangle to copy that area as an image) and Fit Visible.
 
+use crate::PdfPrintDialog;
 use craft::behavior::{CancelReason, Cursor, CursorIcon};
 use craft::host::PickRequest;
 use craft::pages::Fit;
 use craft::pages::ui::{GoTo, PlacedPage};
 use craft::platform::clipboard::ClipboardImage;
-use craft::print::ui::HostedPrint;
 use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolPath, ToolPointer};
 use craft::ui::canvas_controls::TaskBar;
 use craft::ui::contract::Show as _;
@@ -189,7 +189,7 @@ impl PdfCraftApp {
         let Some((_, id)) = self.active_ids() else { return };
         let Some(height) = self.session.get(id).and_then(|d| d.info.pages.get(page)).map(|p| f64::from(p.height)) else { return };
         self.open_print();
-        if self.dialogs.is_open::<HostedPrint>() {
+        if self.dialogs.is_open::<PdfPrintDialog>() {
             let [x0, y0, x1, y1] = view_rect.map(f64::from);
             let d = &mut self.print_draft;
             // The print crate takes the area in display space, y up.

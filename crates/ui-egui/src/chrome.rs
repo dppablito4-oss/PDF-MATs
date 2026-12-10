@@ -1,6 +1,6 @@
 //! Window composition: the shell's title bar, mode bar, view rail, dock and page area.
 //!
-//! The compact title bar uses the convention of placing a few frequent document commands above the ribbon.
+//! The compact workspace separates window actions, tool categories and open documents into separate rows.
 //! Reference: <https://www.foxit.com/resource-hub/user-guide/foxit-pdf-editor-for-windows/customize-quick-access-toolbar/>.
 
 use craft::behavior::IconId;
@@ -8,7 +8,8 @@ use craft::keymap::CommandRef;
 use craft::menu::ThemeChoice;
 use craft::theme::ModeChoice;
 use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Outcome as _, Pad, Props as _, Show as _, ShowContainer as _};
+use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::DropVeil;
 use craft::ui::runtime::env::{Env, WindowKey};
@@ -23,6 +24,10 @@ pub(crate) mod view_rail;
 pub(crate) use mode_bar::RibbonState;
 
 pub(crate) const HOME_ICON: &str = "home";
+
+fn narrow_title_bar(ui: &egui::Ui) -> bool {
+    ui.ctx().content_rect().width() < Env::of(ui).tokens.size.control.md * 25.0
+}
 
 /// Compose the window: title bar, mode bar, view rail and the dock, whose document panel holds the
 /// pages.
@@ -49,6 +54,9 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         .top(Slot::new("modes").visible(modes_visible && !app.compact_chrome), |ui, _, app: &mut PdfCraftApp| mode_bar::show(app, ui))
         .top(Slot::new("ribbon").size(SlotSize::Content).visible(modes_visible && !hidden.toolbar), |ui, _, app: &mut PdfCraftApp| {
             mode_bar::show_ribbon(app, ui);
+        })
+        .top(Slot::new("document-tabs").size(SlotSize::TabBar).visible(app.compact_chrome), |ui, _, app: &mut PdfCraftApp| {
+            Row::new().fill_width().pad(Pad::Control).show(ui, |ui, _| document_tabs(app, ui));
         })
         .start(
             Slot::new("view-rail-start").visible(fallback_rail && app.rail_side == craft::behavior::DockSide::Start),
@@ -95,22 +103,19 @@ fn window_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The title bar: Home, the document tabs and Open, then the shortcuts, theme and
-/// Preferences buttons. The window's caption buttons are the bar's own.
+/// Window actions and caption buttons. The extended workspace also keeps its document tabs here.
 fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let theme = app.theme_preference;
     let dark_gray = app.dark_gray;
     let compact = app.compact_chrome;
-    // Leave room for the document tabs when the caption and menu share a narrow window.
-    let compact_file_actions =
-        compact && app.active.is_some() && !app.hidden_interface().toolbar && ui.available_width() >= Env::of(ui).tokens.size.control.md * 22.0;
+    let show_compact_search = compact && !app.hidden_interface().toolbar;
+    let wide = !narrow_title_bar(ui);
     let out = TitleBar::new()
         .trailing(|ui, _| {
             if compact {
-                if compact_file_actions {
-                    IconButton::command(IconId::new("save"), "file.save").show(ui);
-                    IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
+                if show_compact_search {
+                    mode_bar::command_search(ui, wide);
                 }
                 return;
             }
@@ -133,20 +138,27 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             IconButton::command(IconId::new("settings"), "app.preferences").show(ui);
         })
         .show(ui, |ui, _| {
-            if compact && !app.hidden_interface().mode_bar(app.native_menu.is_some()) {
-                mode_bar::show(app, ui);
+            if compact {
+                if !app.hidden_interface().mode_bar(app.native_menu.is_some()) {
+                    mode_bar::show(app, ui);
+                }
+            } else {
+                document_tabs(app, ui);
             }
-            let home = app.active.is_none() && !app.combine_showing();
-            if IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
-                app.active = None;
-                app.combine_tab.focused = false;
-            }
-            doc_tabs::strip(app, ui, Place::Main);
         })
         .output;
     if out.close_requested {
         app.request_quit(&ctx);
     }
+}
+
+fn document_tabs(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let home = app.active.is_none() && !app.combine_showing();
+    if IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
+        app.active = None;
+        app.combine_tab.focused = false;
+    }
+    doc_tabs::strip(app, ui, Place::Main);
 }
 
 /// What the rail shows under the page box: the page count, or, when the current page's label is

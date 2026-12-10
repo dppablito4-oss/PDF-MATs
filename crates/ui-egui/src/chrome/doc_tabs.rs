@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use craft::behavior::{EditEvent, IconId, SelectionChange, keyed};
 use craft::host::target::WindowState;
 use craft::platform::open::CAN_REVEAL;
-use craft::ui::buttons::Button;
+use craft::ui::buttons::{Button, IconButton};
 use craft::ui::contract::overlay::Dismiss;
 use craft::ui::contract::{
     Bind, CollectionEvent, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderRule, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
@@ -97,7 +97,8 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         })
     };
 
-    let shown = show_strip_row(ui, place, entries.len(), make_strip, show_strip);
+    let icon_only_open = app.compact_chrome && super::narrow_title_bar(ui);
+    let shown = show_strip_row(ui, place, entries.len(), icon_only_open, !app.compact_chrome, make_strip, show_strip);
     let Ok(output) = shown else { return };
     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
     let response = output.response.response.clone();
@@ -180,6 +181,8 @@ fn show_strip_row<'a>(
     ui: &mut egui::Ui,
     place: Place,
     item_count: usize,
+    icon_only_open: bool,
+    in_title_bar: bool,
     mut make_strip: impl FnMut() -> TabStrip<'a, StripTab>,
     mut show_strip: impl FnMut(&mut egui::Ui, TabStrip<'a, StripTab>) -> TabStripOutput<StripTab>,
 ) -> Result<TabStripOutput<StripTab>, egui::Response> {
@@ -219,17 +222,17 @@ fn show_strip_row<'a>(
         };
         let builder = egui::UiBuilder::new().max_rect(room).layout(layout);
         let shown_open = ui.scope_builder(builder, |ui| {
-            Button::command("file.open")
-                .label(crate::commands::control_label("file.open"))
-                .variant(craft::theme::Variant::GHOST)
-                .icon(IconId::new("plus"))
-                .show(ui)
-                .response
-                .rect
+            let label = crate::commands::control_label("file.open");
+            let icon = IconId::new("plus");
+            if icon_only_open {
+                IconButton::command(icon, "file.open").label(label).show(ui).response.rect
+            } else {
+                Button::command("file.open").label(label).variant(craft::theme::Variant::GHOST).icon(icon).show(ui).response.rect
+            }
         });
         let drawn = shown_open.response.rect.width();
         let open = shown_open.inner;
-        if all_show {
+        if in_title_bar && all_show {
             let occupied = strip.tab_rects.iter().fold(open, |rect, (_, tab)| rect.union(*tab));
             window_drag_gap(ui, strip.response.response.rect, occupied);
         }

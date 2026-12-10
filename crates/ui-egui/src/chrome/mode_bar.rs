@@ -57,20 +57,21 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 fn quick_actions(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if app.compact_chrome {
-        IconButton::command(IconId::new("undo"), "edit.undo").show(ui);
-        IconButton::command(IconId::new("redo"), "edit.redo").show(ui);
-        IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
+        // A narrow window has space for the menu, ribbon toggle and command search.
+        if !super::narrow_title_bar(ui) {
+            IconButton::command(IconId::new("folder_open"), "file.open").show(ui);
+            IconButton::command(IconId::new("save"), "file.save").show(ui);
+            IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
+            IconButton::command(IconId::new("undo"), "edit.undo").show(ui);
+            IconButton::command(IconId::new("redo"), "edit.redo").show(ui);
+        }
         ribbon_toggle(app, ui);
         return;
     }
     let wide = ui.available_width() >= 360.0;
     Bar::new(tl!("Toolbars"), BarKind::Tool)
         .trailing(|ui, _| {
-            if wide {
-                CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
-            } else {
-                IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
-            }
+            command_search(ui, wide);
             ribbon_toggle(app, ui);
         })
         .show(ui, |ui, _| {
@@ -79,6 +80,14 @@ fn quick_actions(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
             }
         });
+}
+
+pub(super) fn command_search(ui: &mut egui::Ui, wide: bool) {
+    if wide {
+        CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
+    } else {
+        IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
+    }
 }
 
 fn ribbon_toggle(app: &mut PdfCraftApp, ui: &mut egui::Ui) {

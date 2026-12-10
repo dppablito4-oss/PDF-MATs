@@ -1364,12 +1364,15 @@ fn the_compact_workspace_keeps_the_canvas_clear_until_a_panel_is_opened() {
     let rail = h.get_by_role_and_label(Role::Button, "Page thumbnails").rect().center();
     let page_field = h.get_by_role_and_label(Role::TextInput, "Current page").rect().center();
     let ribbon = h.get_by_role_and_label(Role::Tab, "Home").rect().center();
+    let document = h.get_by_role_and_label(Role::Tab, "doc.pdf").rect().center();
     h.get_by_role_and_label(Role::MenuItem, "Menu");
     assert!(h.query_by_role_and_label(Role::MenuItem, "File").is_none());
-    assert!(rail.x < 550.0 && ribbon.y < rail.y && rail.y < page_field.y, "ribbon above, thumbnails to the left, page field below");
+    assert!(rail.x < 550.0 && ribbon.y < document.y && document.y < rail.y && rail.y < page_field.y);
     assert!(h.query_by_role_and_label(Role::Button, "Preferences…").is_none());
     assert!(h.query_by_role_and_label(Role::Button, "Edit toolbar").is_none());
-    assert!(h.query_by_role_and_label(Role::Button, "Comments").is_none());
+    h.get_by_role_and_label(Role::Button, "Comments");
+    h.get_by_role_and_label(Role::Button, "Attachments");
+    assert!(h.query_by_label("Page 2").is_none(), "the rail stays visible while its drawer is closed");
     assert!(!h.state().left_open());
 
     h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
@@ -1426,6 +1429,10 @@ fn compact_thumbnail_shortcuts_work_across_open_documents() {
     h.run_steps(4);
     assert_eq!(page_texts(h.state()), ["Page 1", "Page 2", "Page 2", "Page 3"]);
 
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::V);
+    h.run_steps(4);
+    assert_eq!(page_texts(h.state()).len(), 5, "the toolbar leaves keyboard paste in the thumbnails");
+
     let ctx = h.ctx.clone();
     h.state_mut().open_bytes(&ctx, "other.pdf", None, fixture(1)).unwrap();
     h.run_steps(4);
@@ -1436,19 +1443,45 @@ fn compact_thumbnail_shortcuts_work_across_open_documents() {
     h.run_steps(5);
     let target = h.state().session.get(h.state().views[1].id).unwrap();
     assert_eq!(target.info.pages.len(), 2);
+
+    h.hover_at(first);
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: first, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() });
+    }
+    h.run_steps(3);
+    h.get_by_label("Paste after").click();
+    h.run_steps(4);
+    let target = h.state().session.get(h.state().views[1].id).unwrap();
+    assert_eq!(target.info.pages.len(), 3, "paste is also available in the thumbnail context menu");
+
+    h.state_mut().views[1].select_pages(&[0, 1]);
+    h.run_steps(4);
+    ok(&mut h, &c, "ui.focus", json!({"label": "Copy pages"}));
+    ok(&mut h, &c, "ui.key", json!({"key": "Escape"}));
+    h.run_steps(4);
+    assert!(h.state().views[1].selected.items.is_empty());
 }
 
 #[test]
 fn compact_status_controls_work_with_keyboard_at_wide_and_narrow_widths() {
     use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT as _;
     let mut app = new_app();
     app.use_compact_workspace();
     let (mut h, c) = harness_on(app, 3, 1100.0, 1.0);
 
+    assert!(h.get_by_role_and_label(Role::Button, "First page").accesskit_node().is_disabled());
+    ok(&mut h, &c, "ui.focus", json!({"label": "Two-page view"}));
+    ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
+    h.run_steps(4);
+    assert_eq!(h.state().views[0].view.display, craft::pages::PageDisplay::TwoUp);
+    ok(&mut h, &c, "ui.command", json!({"id": "view.layout.single"}));
     ok(&mut h, &c, "ui.focus", json!({"label": "Last page"}));
     ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
     h.run_steps(4);
     assert_eq!(h.state().views[0].current(), 2);
+    assert!(h.get_by_role_and_label(Role::Button, "Next page").accesskit_node().is_disabled());
 
     h.set_size(egui::vec2(pdfcraft_ui_egui::MIN_WINDOW_SIZE[0], 900.0));
     h.run_steps(6);

@@ -598,9 +598,7 @@ impl PdfCraftApp {
         static SIZES: std::sync::OnceLock<Arc<craft::theme::AppSizes>> = std::sync::OnceLock::new();
         let sizes = SIZES.get_or_init(|| {
             let mut sizes = craft::theme::AppSizes::default();
-            // Compact, understated desktop controls with a small corner radius, while retaining
-            // readable labels and spacing in the framework's Comfortable density.
-            // They go in the Comfortable section only, so Compact keeps the framework's own tighter set.
+            // Keep the workspace's text and corners consistent across both densities.
             for (path, value) in [
                 ("typography.display.size", 24.0),
                 ("typography.display.line_height", 29.0),
@@ -608,19 +606,22 @@ impl PdfCraftApp {
                 ("radius.window", 3.0),
                 ("typography.label.size", 13.0),
                 ("typography.caption.size", 11.0),
-                ("space.gap.item", 8.0),
             ] {
-                sizes.comfortable.insert(path.into(), craft::theme::SizeValue::Number(value));
+                sizes.all.insert(path.into(), craft::theme::SizeValue::Number(value));
             }
+            sizes.comfortable.insert("space.gap.item".into(), craft::theme::SizeValue::Number(8.0));
+            sizes.compact.insert("size.control.sm".into(), craft::theme::SizeValue::Number(24.0));
+            sizes.compact.insert("space.gap.item".into(), craft::theme::SizeValue::Number(4.0));
             Arc::new(sizes)
         });
         let lang = i18n::Lang::from_pref(&self.language);
         let direction = if lang.rtl() { craft_i18n::Direction::Rtl } else { craft_i18n::Direction::Ltr };
         let system = craft::ui::runtime::env::system_text_scale(ctx).unwrap_or(1.0);
         let native = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let density = if self.compact_chrome { craft::theme::Size::Compact } else { craft::theme::Size::Comfortable };
         let mut root = RootEnv::new()
             .mode(self.theme_preference)
-            .density(craft::theme::Size::Comfortable)
+            .density(density)
             .direction(direction)
             .scale(Scale::new(crate::ui_scale::zoom(self.ui_scale, system, native)))
             // Wheel notches scale through the canvas's wheel line; touchpad points through this gain (#1904).

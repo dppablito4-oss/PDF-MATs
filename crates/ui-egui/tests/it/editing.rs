@@ -6480,6 +6480,11 @@ fn print_shortcut_offers_the_pages_picked_in_the_pages_panel() {
     assert_eq!(h.state().print_draft.selected, [1, 3]);
     h.get_by_label("Selected pages (2)");
     h.get_by_label("Sheet 1 of 2");
+
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Sheet 1 of 2").is_none());
+    assert_eq!(picked(&h), [1, 3], "the dialog owns the first Escape");
 }
 
 #[test]
@@ -8003,6 +8008,10 @@ fn escape_during_a_crop_drag_keeps_crop_mode() {
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert_eq!(keep(&h), None, "Escape leaves crop mode");
+    assert!(h.state().views[0].session.image_selection.is_some(), "leaving crop keeps the picture selected");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().views[0].session.image_selection.is_none(), "Escape also clears the picture selection");
     assert!(!dirty(&h));
 }
 

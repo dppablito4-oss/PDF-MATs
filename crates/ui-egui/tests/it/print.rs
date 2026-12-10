@@ -7,13 +7,13 @@
 
 use crate::support::AppHarness as _;
 use craft::host::{ManualJobs, Picked, ScriptedFiles};
-use craft::print::ui::{Destination, HostedPrint};
+use craft::print::ui::Destination;
 use craft_ui::dialog::{DialogId, HeldOk};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use pdfcraft_engine::print::spool;
-use pdfcraft_ui_egui::PdfCraftApp;
+use pdfcraft_ui_egui::{PdfCraftApp, PdfPrintDialog};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -132,18 +132,18 @@ impl Rig {
     }
 
     /// The open Print dialog.
-    pub(crate) fn hosted(&self) -> &HostedPrint {
-        self.state().dialogs.get::<HostedPrint>().expect("the Print dialog is open")
+    pub(crate) fn hosted(&self) -> &PdfPrintDialog {
+        self.state().dialogs.get::<PdfPrintDialog>().expect("the Print dialog is open")
     }
 
     /// The open Print dialog, mutably.
-    pub(crate) fn hosted_mut(&mut self) -> &mut HostedPrint {
-        self.h.state_mut().dialogs.get_mut::<HostedPrint>().expect("the Print dialog is open")
+    pub(crate) fn hosted_mut(&mut self) -> &mut PdfPrintDialog {
+        self.h.state_mut().dialogs.get_mut::<PdfPrintDialog>().expect("the Print dialog is open")
     }
 
     /// Whether the Print dialog is open.
     pub(crate) fn is_open(&self) -> bool {
-        self.state().dialogs.is_open::<HostedPrint>()
+        self.state().dialogs.is_open::<PdfPrintDialog>()
     }
 
     /// The Print dialog's id, as `ui.inspect` lists it.
@@ -154,7 +154,7 @@ impl Rig {
     /// Closes the dialog as Cancel does.
     pub(crate) fn close(&mut self) {
         let ctx = self.ctx.clone();
-        self.h.state_mut().dialogs.cancel::<HostedPrint>(&ctx);
+        self.h.state_mut().dialogs.cancel::<PdfPrintDialog>(&ctx);
         self.run_steps(2);
     }
 
@@ -587,7 +587,7 @@ fn refused_save_keeps_the_dialog(files: ScriptedFiles) {
     let id = h.id();
     let held = h.ok();
     assert!(matches!(held, Some(HeldOk::Refused(_))), "the refusal is held: {held:?}");
-    assert!(h.state().dialogs.is_open::<HostedPrint>(), "the dialog stays open, with its settings");
+    assert!(h.state().dialogs.is_open::<PdfPrintDialog>(), "the dialog stays open, with its settings");
     assert_eq!(h.state().dialogs.open_dialogs().last().map(|d| d.id), Some(id));
     assert_eq!(h.state().print_draft, before);
 }

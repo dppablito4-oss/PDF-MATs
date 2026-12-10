@@ -9,7 +9,7 @@ use craft::pages::PageDisplay;
 use craft::theme::TypeRole;
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::contract::{Bind, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _, Trigger};
-use craft::ui::display::Text;
+use craft::ui::display::{Divider, Text};
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::{env::Env, focus, measure};
@@ -39,25 +39,43 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, compact: bool) {
     let page_size = Size::new(f64::from(page.width.max(1.0)), f64::from(page.height.max(1.0)));
 
     if compact {
-        let wide = ui.available_width() >= Env::of(ui).tokens.size.control.md * 17.0;
+        let control_width = Env::of(ui).tokens.size.control.md;
+        let wide = ui.available_width() >= control_width * 17.0;
+        let show_view_shortcuts = ui.available_width() >= control_width * 28.0;
+        let has_previous = view.current() > 0;
+        let has_next = view.current() + 1 < pages.len();
         Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
             Row::new().show(ui, |ui, _| {
                 if wide {
-                    IconButton::command(IconId::new("chevrons_left"), "view.first_page").show(ui);
+                    IconButton::command(IconId::new("chevrons_left"), "view.first_page").enabled(has_previous).show(ui);
                 }
-                IconButton::command(IconId::new("chevron_left"), "view.previous_page").show(ui);
+                IconButton::command(IconId::new("chevron_left"), "view.previous_page").enabled(has_previous).show(ui);
                 page_field(ui, view, pages, true);
-                IconButton::command(IconId::new("chevron_right"), "view.next_page").show(ui);
+                IconButton::command(IconId::new("chevron_right"), "view.next_page").enabled(has_next).show(ui);
                 if wide {
-                    IconButton::command(IconId::new("chevrons_right"), "view.last_page").show(ui);
+                    IconButton::command(IconId::new("chevrons_right"), "view.last_page").enabled(has_next).show(ui);
+                }
+                if show_view_shortcuts {
+                    Divider::vertical().show(ui);
+                    IconButton::command(IconId::new("chevron_left"), "view.previous_view").show(ui);
+                    IconButton::command(IconId::new("chevron_right"), "view.next_view").show(ui);
                 }
             });
             Row::new().show(ui, |ui, _| {
+                if show_view_shortcuts {
+                    ToggleButton::command("view.layout.single").icon(IconId::new("file-text")).icon_only().show(ui);
+                    ToggleButton::command("view.layout.two_up").icon(IconId::new("columns-2")).icon_only().show(ui);
+                    ToggleButton::command("view.continuous").icon(IconId::new("swap_vertical")).icon_only().show(ui);
+                    Divider::vertical().show(ui);
+                }
                 IconButton::command(IconId::new("zoom_out"), "view.zoom.out").show(ui);
                 zoom_field(ui, view, page_size, true);
                 IconButton::command(IconId::new("zoom_in"), "view.zoom.in").show(ui);
                 fit_toggle(ui);
                 display_menu(ui, view);
+                if show_view_shortcuts {
+                    ToggleButton::command("view.full_screen").icon(IconId::new("monitor")).icon_only().show(ui);
+                }
             });
         });
         return;
@@ -152,13 +170,13 @@ fn fit_toggle(ui: &mut Ui) {
 }
 
 fn display_menu(ui: &mut Ui, view: &DocView) {
-    // The rows' marks come from the commands' checked state (the catalog), not from here.
-    let display_icon = if view.view.display == PageDisplay::Single { "file-text" } else { "columns-2" };
+    let single_page = view.view.display == PageDisplay::Single;
+    let display_icon = if single_page { "file-text" } else { "columns-2" };
     let display = IconButton::new(IconId::new(display_icon)).label(tl!("Page display")).popup(PopupKind::Menu).show(ui);
     Menu::new(tl!("Page display")).opened_by(&display.response, Trigger::Press).show(ui, |ui, _| {
+        MenuItem::command("view.layout.single").radio_mark(single_page).show(ui);
+        MenuItem::command("view.layout.two_up").radio_mark(!single_page).show(ui);
         for command in [
-            "view.layout.single",
-            "view.layout.two_up",
             "view.continuous",
             "view.page_gaps",
             "view.layout.cover",
