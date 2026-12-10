@@ -1,4 +1,7 @@
 //! Window composition: the shell's title bar, mode bar, view rail, dock and page area.
+//!
+//! The compact title bar uses the convention of placing a few frequent document commands above the ribbon.
+//! Reference: <https://www.foxit.com/resource-hub/user-guide/foxit-pdf-editor-for-windows/customize-quick-access-toolbar/>.
 
 use craft::behavior::IconId;
 use craft::keymap::CommandRef;
@@ -8,7 +11,7 @@ use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::DropVeil;
-use craft::ui::runtime::env::WindowKey;
+use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::shell::{AppShell, Slot, SlotSize, TitleBar};
 
 use crate::panes::Place;
@@ -99,9 +102,16 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let theme = app.theme_preference;
     let dark_gray = app.dark_gray;
     let compact = app.compact_chrome;
+    // Leave room for the document tabs when the caption and menu share a narrow window.
+    let compact_file_actions =
+        compact && app.active.is_some() && !app.hidden_interface().toolbar && ui.available_width() >= Env::of(ui).tokens.size.control.md * 22.0;
     let out = TitleBar::new()
         .trailing(|ui, _| {
             if compact {
+                if compact_file_actions {
+                    IconButton::command(IconId::new("save"), "file.save").show(ui);
+                    IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
+                }
                 return;
             }
             let (theme_icon, theme_label) = match theme {

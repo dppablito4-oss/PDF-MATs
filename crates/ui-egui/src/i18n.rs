@@ -559,10 +559,11 @@ pub fn key_name(s: &str) -> &str {
 pub fn tr(lang: Lang, s: &str) -> &str {
     // PDF-MATs adds print layouts that are not yet in the pinned upstream catalog.
     // Prefer the shared catalog when it gains these entries.
-    if lang.code() == "es" && lang.i18n().get(lang.lang, "", s).is_none() {
-        if let Some(text) = spanish_print_fallback(s) {
-            return text;
-        }
+    if lang.code() == "es"
+        && lang.i18n().get(lang.lang, "", s).is_none()
+        && let Some(text) = spanish_print_fallback(s)
+    {
+        return text;
     }
     lang.i18n().t(lang.lang, s)
 }

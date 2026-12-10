@@ -148,7 +148,7 @@ fn handling_control(d: &PrintDraft) -> Param {
 /// The dialog's sections for this draft. `has_area` offers the selected area; `no_printers` says the spooler listed
 /// none.
 pub(super) fn build(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, has_area: bool, no_printers: bool) -> Vec<PrintSection> {
-    let mut sections = vec![paper_section(d, sizes, units, no_printers)];
+    let mut sections = Vec::with_capacity(5);
     if d.show_driver_options
         && let Some(section) = driver_section(d)
     {
@@ -156,6 +156,7 @@ pub(super) fn build(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, has_area:
     }
     sections.push(pages_section(d, sizes.len(), units, has_area));
     sections.push(sizing_section(d));
+    sections.push(paper_section(d, sizes, units, no_printers));
     sections.push(advanced_section(d));
     sections
 }
@@ -203,12 +204,10 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
     if d.paper_is_custom() {
         buttons.push(("paper.remove", lbl(tl!("Remove")), true, Some(lbl(tl!("Take this paper size off the list")))));
     }
-    // Keep the actions on two short rows so translated captions remain usable in the
-    // dialog's bounded settings column without horizontal scrolling.
-    let mut setup_buttons = vec![("paper.setup", lbl(tl!("Page Setup…")), has_printer && spool::HAS_PRINTER_PREFERENCES, Some(lbl(page_setup_tip)))];
+    buttons.push(("paper.setup", lbl(tl!("Page Setup…")), has_printer && spool::HAS_PRINTER_PREFERENCES, Some(lbl(page_setup_tip))));
     let source = sizes.get(d.current_page).copied();
     if let Some(source) = source {
-        setup_buttons.push(("paper.match", lbl(tl!("Match page at 100%")), d.matching_paper(source).is_some(), None));
+        buttons.push(("paper.match", lbl(tl!("Match page at 100%")), d.matching_paper(source).is_some(), None));
     }
     let orientation = options(
         &ORIENTATION,
@@ -222,7 +221,6 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
         paper,
         choice("orientation", row_label(tl!("Orientation:")), orientation, id_of(&ORIENTATION, d.orientation)),
         button_row("paper_actions", Label::default(), buttons),
-        button_row("paper_setup_actions", Label::default(), setup_buttons),
     ];
 
     let sides = (0.0, crate::print_paper::MAX_SIDE * units.per_point());
@@ -262,7 +260,7 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
             tl!("No printers were found. Check that the printer is installed and the print spooler is running, then open Print again."),
         ));
     }
-    PrintSection::new(lbl(tl!("Paper")), params)
+    PrintSection::new(lbl(tl!("Paper")), params).untitled()
 }
 
 /// The paper the custom row has typed, when the paper list would take it.
@@ -334,7 +332,7 @@ fn pages_section(d: &PrintDraft, count: usize, units: Unit, has_area: bool) -> P
         lbl(tl!("Pages to Print")),
         vec![
             Param::new("which", lbl(tl!("Range")), ParamKind::radio(options(&WHICH, which), Some(id_of(&WHICH, d.which).to_owned())))
-                .stacked_options(),
+                .options_in_row(),
             // Typed text, not a from-to range: it reads page labels ("iii", "1-4").
             Param::new("range", lbl(tl!("Pages")), ParamKind::text(d.range.clone())).hint(lbl(format!("1-{count}"))).visible_when("which", "range"),
             choice("subset", row_label(tl!("More options:")), subset, id_of(&SUBSET, d.subset)),
@@ -355,7 +353,7 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
         ("custom".to_owned(), row_label(tl!("Custom scale:"))),
     ];
     params.push(size(
-        Param::new("size", lbl(tl!("Scale")), ParamKind::radio(sizing, Some(print::names::size_mode(d.size).to_owned()))).stacked_options(),
+        Param::new("size", lbl(tl!("Scale")), ParamKind::radio(sizing, Some(print::names::size_mode(d.size).to_owned()))).options_in_row(),
     ));
     let scale = (*CUSTOM_SCALE.start(), *CUSTOM_SCALE.end());
     params.push(size(

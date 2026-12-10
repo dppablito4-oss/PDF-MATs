@@ -363,10 +363,10 @@ fn file_menu_and_print_accept_clicks_on_an_offset_portrait_display() {
     viewport.monitor_size = Some(egui::vec2(1080., 1920.));
     h.run_steps(4);
 
-    h.get_by_role_and_label(Role::Button, "Hand").click();
+    h.get_all_by_role_and_label(Role::Button, "Hand").next().expect("Hand button").click();
     h.run_steps(2);
     assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Hand);
-    h.get_by_role_and_label(Role::Button, "Select").click();
+    h.get_all_by_role_and_label(Role::Button, "Select").next().expect("Select button").click();
     h.run_steps(2);
     assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Select);
 
@@ -497,12 +497,19 @@ fn print_is_disabled_while_the_page_range_is_invalid() {
     for (printer, action) in [(Some("Test printer"), "Print"), (None, "Save as PDF")] {
         h.pick(printer);
         h.settle();
+        let is_disabled = |h: &Rig| {
+            h.query_all_by_role_and_label(Role::Button, action)
+                .find(|n| !n.accesskit_node().is_hidden())
+                .expect("visible print action button")
+                .accesskit_node()
+                .is_disabled()
+        };
         h.set("range", json!("7"));
         h.run_steps(3);
-        assert!(h.get_by_role_and_label(Role::Button, action).accesskit_node().is_disabled(), "an out-of-range page range disables {action}");
+        assert!(is_disabled(&h), "an out-of-range page range disables {action}");
         h.set("range", json!("1"));
         h.run_steps(3);
-        assert!(!h.get_by_role_and_label(Role::Button, action).accesskit_node().is_disabled(), "a valid range enables {action}");
+        assert!(!is_disabled(&h), "a valid range enables {action}");
     }
 }
 
@@ -726,7 +733,7 @@ fn architectural_page_can_be_matched_at_100_percent() {
     h.action("paper.match");
     h.run_steps(1);
     h.get_by_label("PDF scale: 100.00%");
-    h.get_by_label("36.00 × 24.00 in");
+    h.get_by_label("Paper size: 36.00 × 24.00 in");
     h.get_by_label("Printer paper and scaling may differ. Check driver settings.");
     assert_eq!(h.state().print_draft.paper_name(), "ARCH D (24 x 36 in)");
     let settings = h.state().print_draft.settings(1, &[]).unwrap();

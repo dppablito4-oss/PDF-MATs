@@ -156,8 +156,27 @@ fn show_commands(row: &mut RibbonRow<'_>, page: RibbonPage, compact: bool) {
                 "reading",
                 "View",
                 "book-open",
-                &[("edit.find", "Find…"), ("view.zoom.page_level", "Zoom to page level"), ("view.zoom.fit_width", "Fit to width")],
+                &[
+                    ("edit.find", "Find…"),
+                    ("view.zoom.page_level", "Zoom to page level"),
+                    ("view.zoom.fit_width", "Fit to width"),
+                    ("view.rotate.cw", "Rotate view clockwise"),
+                ],
             );
+            group(
+                row,
+                "quick_edit",
+                "Edit",
+                "text-cursor-input",
+                &[
+                    ("edit.edit_text", "Edit text & images"),
+                    ("edit.move_objects", "Move objects"),
+                    ("edit.text", "Add text"),
+                    ("comment.highlight", "Highlight text"),
+                ],
+            );
+            group(row, "quick_pages", "Pages", "layout_grid", &[("page.rotate", "Rotate clockwise"), ("page.insert", "Insert pages")]);
+            group(row, "quick_tools", "Tools", "scan-text", &[("ocr.recognize", "Recognize text…"), ("sign.fill.signature", "Sign")]);
         }
         RibbonPage::Edit => {
             group(
@@ -172,6 +191,13 @@ fn show_commands(row: &mut RibbonRow<'_>, page: RibbonPage, compact: bool) {
                     ("edit.image", "Add image…"),
                     ("edit.link", "Add or edit links"),
                 ],
+            );
+            group(
+                row,
+                "page_prep",
+                "Format",
+                "crop",
+                &[("page.crop", "Crop pages"), ("page.boxes", "Set page boxes…"), ("page.rotate_dialog", "Rotate pages…")],
             );
             if compact {
                 row.group(RibbonGroup::new("layers", tl!("Layers"), IconId::new("layers").into()), |ui| {

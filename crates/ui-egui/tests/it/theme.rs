@@ -194,7 +194,7 @@ fn commands_and_options_apply_before_the_first_frame() {
         assert_eq!(state["theme_preference"], *preference);
         assert_eq!(state["theme"], *mode);
     }
-    assert!(answer(&refused).unwrap_err().contains("light, dark, or system"));
+    assert!(answer(&refused).unwrap_err().contains("light, dark, dark-gray, or system"));
     assert_eq!(answer(&after).unwrap()["theme_preference"], "Dark");
     // The first frame itself drew with it.
     assert_theme(&mut h, &c, "Dark", "Dark");

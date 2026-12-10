@@ -40,7 +40,9 @@ pub(super) fn id_cards(sizes: &[(f64, f64)], pages: &[usize], paper: (f64, f64),
     let front = [x, y + h + GAP, x + w, y + 2.0 * h + GAP];
     let back = [x, y, x + w, y + h];
     pages
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let a = place_piece(sizes, pair[usize::from(swap_faces)], front)?;
             let b = place_piece(sizes, pair[usize::from(!swap_faces)], back)?;

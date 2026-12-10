@@ -34,7 +34,17 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
 
     if app.compact_chrome {
         Row::new().wrap(true).show(ui, |ui, _| {
-            for id in ["page.rotate_ccw", "page.rotate", "page.copy", "page.paste", "page.delete"] {
+            for id in [
+                "page.insert",
+                "page.insert_blank",
+                "page.duplicate",
+                "page.extract",
+                "page.rotate_ccw",
+                "page.rotate",
+                "page.copy",
+                "page.paste",
+                "page.delete",
+            ] {
                 if let Some(spec) = pdfcraft_engine::commands::command(id) {
                     IconButton::command(IconId::new(spec.icon), id).show(ui);
                 }

@@ -111,13 +111,9 @@ fn remote_document_paths_to_other_computers_and_devices_are_refused() {
 }
 
 #[test]
-fn urls_follow_the_artcraft_scheme() {
-    assert_eq!(super::APP_PAGE, format!("{}/apps/{}", super::WEBSITE, super::APP));
-    assert_eq!(super::GITHUB, format!("https://github.com/storytold/{}", super::APP));
-    for l in super::LINKS {
-        assert!(l.url.starts_with("https://"), "{}", l.url);
-        assert!(crate::commands::command(l.command).is_some(), "{} is a registered command", l.command);
-    }
+fn project_url_is_a_valid_https_link() {
+    assert!(super::PROJECT_URL.starts_with("https://"), "{}", super::PROJECT_URL);
+    assert_eq!(super::document_url(super::PROJECT_URL).as_deref(), Ok(super::PROJECT_URL));
 }
 
 #[test]

@@ -596,12 +596,23 @@ fn layouts_fit_height_labels_and_system_theme() {
     assert!((a.top() - b.top()).abs() < 1.0 && b.left() > a.right(), "side by side");
     h.state_mut().views[0].view.cover = true;
     h.run_steps(4);
+    let a = h.state().views[0].page_screen_rect(0).unwrap();
+    assert!(a.left() > vp.center().x - 1.0, "the cover sits on the right");
+    // The ribbon leaves less vertical room, so scroll down slightly to bring row 2 (pages 2–3) into view alongside page 1.
+    h.hover_at(vp.center());
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -6.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+        source: egui::MouseWheelSource::Unknown,
+    });
+    h.run_steps(10);
     let (a, b, c) = (
         h.state().views[0].page_screen_rect(0).unwrap(),
         h.state().views[0].page_screen_rect(1).unwrap(),
         h.state().views[0].page_screen_rect(2).unwrap(),
     );
-    assert!(a.left() > vp.center().x - 1.0, "the cover sits on the right");
     assert!(b.top() > a.bottom() && (b.top() - c.top()).abs() < 1.0, "then pairs 2–3");
     // Page labels in the page box.
     let ctx_h = h.ctx.clone();
@@ -1208,12 +1219,15 @@ fn marquee_zoom_and_snapshot() {
 fn a_snapshot_area_prints_alone_or_saves_as_an_image() {
     use craft::print::ui::HostedPrint;
     use pdfcraft_ui_egui::PrintWhich;
+    use pdfcraft_ui_egui::canvas::Fit;
     let dir = std::env::temp_dir().join(format!("pdfcraft-area-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // The first pick is Save as image…'s, the second Print's Save as PDF.
     let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![dir.join("area.png")]), Picked::Paths(vec![dir.join("area.pdf")])]));
     let mut h = harness_on(Arc::clone(&files), &Written::default());
     let i = h.state().active.unwrap();
+    h.state_mut().views[i].view.fit = Fit::Height;
+    h.run_steps(2);
     let r = h.state().views[i].page_screen_rect(0).expect("on screen");
     let at = |x: f32, y: f32| egui::pos2(r.left() + x / 200.0 * r.width(), r.top() + (300.0 - y) / 300.0 * r.height());
     assert!(h.execute("edit.snapshot"));

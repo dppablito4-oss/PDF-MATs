@@ -1439,6 +1439,31 @@ fn compact_thumbnail_shortcuts_work_across_open_documents() {
 }
 
 #[test]
+fn compact_status_controls_work_with_keyboard_at_wide_and_narrow_widths() {
+    use egui::accesskit::Role;
+    let mut app = new_app();
+    app.use_compact_workspace();
+    let (mut h, c) = harness_on(app, 3, 1100.0, 1.0);
+
+    ok(&mut h, &c, "ui.focus", json!({"label": "Last page"}));
+    ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
+    h.run_steps(4);
+    assert_eq!(h.state().views[0].current(), 2);
+
+    h.set_size(egui::vec2(pdfcraft_ui_egui::MIN_WINDOW_SIZE[0], 900.0));
+    h.run_steps(6);
+    let page = h.get_by_role_and_label(Role::TextInput, "Current page").rect();
+    let display = h.get_by_role_and_label(Role::Button, "Page display").rect();
+    assert!(page.right() < display.left() && display.right() <= pdfcraft_ui_egui::MIN_WINDOW_SIZE[0]);
+    ok(&mut h, &c, "ui.focus", json!({"label": "Page display"}));
+    ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::MenuItemRadio, "Two-page view").click_accesskit();
+    h.run_steps(4);
+    assert_eq!(h.state().views[0].view.display, craft::pages::PageDisplay::TwoUp);
+}
+
+#[test]
 fn moving_an_object_from_the_edit_ribbon_supports_undo_and_redo() {
     use egui::accesskit::Role;
     let mut app = new_app();
