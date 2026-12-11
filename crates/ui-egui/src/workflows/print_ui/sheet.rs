@@ -155,9 +155,6 @@ fn shown_sheet(
         let scale = p.matrix.0[0].hypot(p.matrix.0[1]) * 100.0;
         notes.push(lbl(crate::i18n::fmt(tl!("PDF scale: {scale}%"), &[("scale", &format!("{scale:.2}"))])));
         notes.push(lbl(tl!("Printer paper and scaling may differ. Check driver settings.")));
-        if (scale - 100.0).abs() > 0.01 {
-            notes.push(lbl(tl!("Drawing scale changes. Use Actual size for full-scale plans.")));
-        }
     }
     let poster_texture = shown.poster.and_then(|tile| states.get(&tile.page).and_then(TextureState::shown).map(|t| t.id));
     (PrintSheet::pages(paper, pages, readout).borders(borders).cuts(cuts).notes(notes), poster_texture)

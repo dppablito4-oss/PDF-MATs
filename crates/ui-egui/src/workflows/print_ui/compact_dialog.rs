@@ -1307,22 +1307,24 @@ impl PdfPrintDialog {
     }
 
     fn show_output_group(&mut self, ui: &mut Ui, busy: bool) {
+        let as_image = self.fields.bool("as_image").unwrap_or(false);
+        if !as_image && self.view.status_notes.is_empty() {
+            return;
+        }
         group_box(ui, Some(tl!("Advanced")), |ui| {
             ui.add_enabled_ui(!busy, |ui| {
-                let as_image = self.fields.bool("as_image").unwrap_or(false);
-                let current = self.fields.text("dpi").unwrap_or("300").to_owned();
-                let entries: Vec<Entry<String>> = IMAGE_DPI.iter().map(|v| Entry::new((*v as u32).to_string(), format!("{} dpi", *v as u32))).collect();
-                ui.horizontal(|ui| {
-                    ui.label(tl!("Resolution:"));
-                    let picked = Select::new(Label::from(tl!("Resolution:").trim_end_matches(':').to_owned()), Bind::given(current), &entries)
-                        .enabled(as_image)
-                        .id_salt("dpi")
-                        .show(ui);
-                    if let Some(val) = picked.value() {
-                        self.set_field_text("dpi", val.clone());
-                    }
-                });
                 if as_image {
+                    let current = self.fields.text("dpi").unwrap_or("300").to_owned();
+                    let entries: Vec<Entry<String>> = IMAGE_DPI.iter().map(|v| Entry::new((*v as u32).to_string(), format!("{} dpi", *v as u32))).collect();
+                    ui.horizontal(|ui| {
+                        ui.label(tl!("Resolution:"));
+                        let picked = Select::new(Label::from(tl!("Resolution:").trim_end_matches(':').to_owned()), Bind::given(current), &entries)
+                            .id_salt("dpi")
+                            .show(ui);
+                        if let Some(val) = picked.value() {
+                            self.set_field_text("dpi", val.clone());
+                        }
+                    });
                     muted_caption(
                         ui,
                         tl!("Use it when a printer skips text, shading or transparency. The print is no longer searchable text; with Print in grayscale, the pictures are grey."),
@@ -1460,12 +1462,7 @@ fn group_box(ui: &mut Ui, title: Option<&str>, add_contents: impl FnOnce(&mut Ui
 
 /// Event filter for focused sizing/handling mode tiles: arrow keys step within the tile group
 /// rather than triggering egui's spatial focus jump across columns, while Tab and Escape remain free.
-const MODE_TILE_FOCUS_FILTER: egui::EventFilter = egui::EventFilter {
-    tab: false,
-    horizontal_arrows: true,
-    vertical_arrows: true,
-    escape: false,
-};
+const MODE_TILE_FOCUS_FILTER: egui::EventFilter = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: false };
 
 /// Advances focus and selection across enabled mode tiles on arrow key presses.
 fn step_mode_tile_focus(ui: &Ui, tiles: &[(&'static str, egui::Id)]) -> Option<&'static str> {
@@ -1510,17 +1507,17 @@ fn mode_tile(ui: &mut Ui, id_salt: &str, label: &str, active: bool, enabled: boo
     let disabled_ink = token_color(colors.text.disabled.0);
     let thin = env.tokens.stroke.thin.max(1.0);
 
-    let tile_id = egui::Id::new(("pdfcraft_print_mode_tile", id_salt));
+    let tile_id = egui::Id::unique(("pdfcraft_print_mode_tile", id_salt));
     let strong_galley = tile_galley(ui, RichText::new(label).small().strong());
     let galley = if active { strong_galley.clone() } else { tile_galley(ui, RichText::new(label).small()) };
     let pad = ui.spacing().button_padding;
     let width = galley.size().x.max(strong_galley.size().x) + pad.x * 2.0;
     let height = (galley.size().y.max(strong_galley.size().y) + pad.y * 2.0).max(ui.spacing().interact_size.y);
-    let (_, rect) = ui.allocate_space(vec2(width, height));
+    let (layout_id, rect) = ui.allocate_space(vec2(width, height));
 
     let measuring = craft_ui::runtime::measure::active(ui.ctx()) || ui.is_sizing_pass();
     if measuring {
-        return ui.interact(rect, tile_id.with("measure"), Sense::hover());
+        return ui.interact(rect, layout_id, Sense::hover());
     }
 
     let effective_enabled = enabled && ui.is_enabled();
