@@ -6,7 +6,7 @@ use craft_ui::primitives::{ThumbnailOptions, Thumbnails};
 use craft_ui::runtime::env::Label;
 use pdfcraft_engine::print::{self, spool};
 
-use super::compact_dialog::{CompactPrintView, DriverOptionGroup, DriverOptionItem, PdfPrintDialog};
+use super::compact_dialog::{CompactPrintView, DriverOptionGroup, DriverOptionItem, PdfPrintDialog, PosterOverview};
 use super::draft::{Handling, PrintDraft, Which};
 use super::sheet::SheetInput;
 use super::{PREVIEW_MAX_SIDE, PrintStart, body, default_printer, listed_printers, offered, offered_printers, sheet, still_looking};
@@ -90,6 +90,7 @@ impl PdfCraftApp {
             subset: fresh.subset,
             reverse: fresh.reverse,
             handling: fresh.handling,
+            size_auto_rotate: fresh.size_auto_rotate,
             per_sheet: fresh.per_sheet,
             custom_grid: fresh.custom_grid,
             cols: fresh.cols,
@@ -97,8 +98,16 @@ impl PdfCraftApp {
             order: fresh.order,
             border: fresh.border,
             auto_rotate: fresh.auto_rotate,
+            multiple_gap: fresh.multiple_gap,
             booklet_subset: fresh.booklet_subset,
+            booklet_gutter: fresh.booklet_gutter,
+            booklet_auto_rotate: fresh.booklet_auto_rotate,
             poster_scale: fresh.poster_scale,
+            poster_grid: fresh.poster_grid,
+            poster_custom_grid: fresh.poster_custom_grid,
+            poster_cols: fresh.poster_cols,
+            poster_rows: fresh.poster_rows,
+            poster_auto_rotate: fresh.poster_auto_rotate,
             overlap: fresh.overlap,
             cut_marks: fresh.cut_marks,
             label_flip: fresh.label_flip,
@@ -142,7 +151,7 @@ impl PdfCraftApp {
         let no_printers = state.printers.is_empty() && !state.discovering();
         let sections = body::build(&self.print_draft, &sizes, self.units, self.print_draft.area.is_some(), no_printers);
         let mut dialog = PdfPrintDialog::new(state, fields, sections).held_ok();
-        dialog.set_view(build_view(&self.print_draft, &sizes, self.units, self.print_draft.area.is_some(), no_printers));
+        dialog.set_view(build_view(&self.print_draft, &sizes, self.units, self.print_draft.area.is_some(), no_printers, None));
         // A long fleet: the printer list searches, Save as PDF stays at its end (production 0c39992c9).
         dialog.set_printer_search(true);
         // PLAN: assumed `dialogs::host::open<D: StackDialog>(app: &mut PdfCraftApp, dialog: D)` (pdf-dialogs-w4).
@@ -291,13 +300,17 @@ impl PdfCraftApp {
             too_much_creep,
             paper_px,
         };
-        let (sheet, pager) = sheet::build(input, &thumbs, &pages, ctx);
+        let built = sheet::build(input, &thumbs, &pages, ctx);
+        let poster_overview = sheets.get(self.print_draft.sheet).and_then(|s| s.poster).map(|tile| {
+            let tile_offset = tile.row.saturating_mul(tile.cols).saturating_add(tile.col);
+            PosterOverview { tile, first_sheet: self.print_draft.sheet.saturating_sub(tile_offset), texture: built.poster_texture }
+        });
         // Print waits while the page range or another setting names no job.
         let settings_valid = settings_result.is_ok() && layout_error.is_none();
         let d = &self.print_draft;
         let new_fields = body::fields_from_draft(d);
         let sections = body::build(d, &sizes, self.units, d.area.is_some(), no_printers);
-        let view = build_view(d, &sizes, self.units, d.area.is_some(), no_printers);
+        let view = build_view(d, &sizes, self.units, d.area.is_some(), no_printers, poster_overview);
         let (duplex, booklet) = (duplex_to_ui(d.duplex), d.handling == Handling::Booklet);
 
         let Some(dialog) = self.dialogs.get_mut::<PdfPrintDialog>() else { return };
@@ -311,8 +324,8 @@ impl PdfCraftApp {
         dialog.state_mut().settings.duplex = duplex;
         dialog.set_sections(sections);
         dialog.set_view(view);
-        dialog.set_sheet(sheet);
-        dialog.set_preview_pager(pager);
+        dialog.set_sheet(built.sheet);
+        dialog.set_preview_pager(built.pager);
         dialog.set_duplex_by_layout(booklet);
         dialog.set_settings_valid(settings_valid);
 
@@ -434,7 +447,14 @@ impl PdfCraftApp {
 type PageSize = (f64, f64);
 
 /// Builds the read-only view snapshot that [`PdfPrintDialog`] renders on this pass.
-fn build_view(d: &PrintDraft, sizes: &[PageSize], units: Unit, has_area: bool, no_printers: bool) -> CompactPrintView {
+fn build_view(
+    d: &PrintDraft,
+    sizes: &[PageSize],
+    units: Unit,
+    has_area: bool,
+    no_printers: bool,
+    poster_overview: Option<PosterOverview>,
+) -> CompactPrintView {
     let source = sizes.get(d.current_page).copied();
     let source_page_label = source.map(|s| crate::i18n::fmt(tl!("PDF page: {size}"), &[("size", &units.size(s.0, s.1))]));
     let area_label = if let (true, Some((page, a))) = (has_area, d.area) {
@@ -509,9 +529,13 @@ fn build_view(d: &PrintDraft, sizes: &[PageSize], units: Unit, has_area: bool, n
         driver_has_choices: !d.driver_choices.is_empty(),
         driver_groups,
         status_notes,
+        printer_two_sided: d.printer_two_sided(),
+        poster_overview,
         unit_suffix: units.label().to_owned(),
         unit_decimals: units.decimals(),
         unit_speed: units.speed(),
         max_custom_side: crate::print_paper::MAX_SIDE * units.per_point(),
+        max_grid_gap: print::MAX_GRID_GAP * units.per_point(),
+        max_booklet_gutter: print::MAX_BOOKLET_GUTTER * units.per_point(),
     }
 }

@@ -23,8 +23,8 @@ use craft_ui::pickers::Select;
 use craft_ui::runtime::env::{Env, Label};
 use craft_ui::runtime::overlay::CloseReason;
 use craft_ui::sections::{DialogRole, FooterButton};
-use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
-use pdfcraft_engine::print::MAX_GRID;
+use egui::{Align, Color32, CornerRadius, Frame, Key, Layout, Margin, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use pdfcraft_engine::print::{MAX_GRID, MAX_POSTER_AXIS, PosterTile};
 
 use super::draft::{CUSTOM_SCALE, IMAGE_DPI};
 
@@ -58,6 +58,14 @@ pub(super) struct DriverOptionGroup {
     pub options: Vec<DriverOptionItem>,
 }
 
+/// Poster overview data derived directly from the current laid-out [`Sheet::poster`].
+#[derive(Clone, Debug)]
+pub(super) struct PosterOverview {
+    pub tile: PosterTile,
+    pub first_sheet: usize,
+    pub texture: Option<egui::TextureId>,
+}
+
 /// Read-only view metadata supplied by `dialog.rs` each pass from `PrintDraft` and the document.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CompactPrintView {
@@ -81,10 +89,14 @@ pub(super) struct CompactPrintView {
     pub driver_has_choices: bool,
     pub driver_groups: Vec<DriverOptionGroup>,
     pub status_notes: Vec<String>,
+    pub printer_two_sided: Option<bool>,
+    pub poster_overview: Option<PosterOverview>,
     pub unit_suffix: String,
     pub unit_decimals: usize,
     pub unit_speed: f64,
     pub max_custom_side: f64,
+    pub max_grid_gap: f64,
+    pub max_booklet_gutter: f64,
 }
 
 /// The compact desktop Print dialog owned by `DialogHost`.
@@ -343,14 +355,16 @@ impl StackDialog for PdfPrintDialog {
             if finish_held && !craft_ui::runtime::measure::active(ui.ctx()) {
                 cx.request_close_as(CloseReason::Activated);
             }
-            let avail_w = ui.available_width().clamp(720.0, 960.0);
-            ui.set_min_width(avail_w.min(920.0));
-            ui.set_max_width(960.0);
+            let vp = ui.ctx().content_rect();
+            let max_w = (vp.width() - 48.0).clamp(620.0, 1080.0);
+            let avail_w = ui.available_width().clamp(600.0, max_w);
+            ui.set_min_width(avail_w.min(max_w));
+            ui.set_max_width(max_w);
             ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
 
             let gap = 8.0;
-            let preview_w = (avail_w * 0.34).clamp(245.0, 325.0);
-            let left_w = (avail_w - preview_w - gap).max(460.0);
+            let preview_w = (avail_w * 0.40).clamp(245.0, 420.0);
+            let left_w = (avail_w - preview_w - gap).max(340.0);
 
             ui.horizontal_top(|ui| {
                 // Left area: Printer/Copies bar + 2-column settings grid (or driver properties).
@@ -362,7 +376,7 @@ impl StackDialog for PdfPrintDialog {
                         self.show_driver_options(ui, busy);
                     } else {
                         let col_gap = 8.0;
-                        let col_w = ((left_w - col_gap) * 0.5).max(210.0);
+                        let col_w = ((left_w - col_gap) * 0.5).max(166.0);
                         ui.horizontal_top(|ui| {
                             ui.allocate_ui_with_layout(vec2(col_w, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(col_w);
@@ -726,35 +740,59 @@ impl PdfPrintDialog {
     fn show_sizing_group(&mut self, ui: &mut Ui, busy: bool) {
         group_box(ui, Some(tl!("Page Sizing & Handling")), |ui| {
             ui.add_enabled_ui(!busy, |ui| {
+                let measuring = craft_ui::runtime::measure::active(ui.ctx()) || ui.is_sizing_pass();
                 let area_only = self.fields.text("which") == Some("area");
-                let handling = if area_only { "size".to_owned() } else { self.fields.text("handling").unwrap_or("size").to_owned() };
+                let mut handling = if area_only { "size".to_owned() } else { self.fields.text("handling").unwrap_or("size").to_owned() };
 
-                // Row 1: Primary 4 modes matching classic compact print dialogs.
                 let primary_modes = [
                     ("size", tl!("Single page")),
-                    ("poster", tl!("Poster")),
                     ("multiple", tl!("Pages per sheet:").trim_end_matches(':')),
                     ("booklet", tl!("Booklet")),
+                    ("poster", tl!("Poster")),
                 ];
+                let extra_modes = [("id_card", tl!("ID card (DNI)")), ("repeat", tl!("Repeat at fixed size"))];
+
+                let mut tiles: Vec<(&'static str, egui::Id)> = Vec::with_capacity(6);
+                let mut picked: Option<&'static str> = None;
+
                 ui.horizontal_wrapped(|ui| {
                     for (id, label) in primary_modes {
                         let enabled = !area_only || id == "size";
-                        if mode_tile(ui, label, handling == id, enabled) {
-                            self.set_field_text("handling", id);
+                        let resp = mode_tile(ui, id, label, handling == id, enabled);
+                        if !measuring && resp.clicked() {
+                            picked = Some(id);
+                        }
+                        if enabled {
+                            tiles.push((id, resp.id));
                         }
                     }
                 });
 
-                // Row 2: PdfCraft specialized modes.
                 if !area_only {
-                    let extra_modes = [("label", tl!("Label")), ("id_card", tl!("ID card (DNI)")), ("repeat", tl!("Repeat at fixed size"))];
                     ui.horizontal_wrapped(|ui| {
                         for (id, label) in extra_modes {
-                            if mode_tile(ui, label, handling == id, true) {
-                                self.set_field_text("handling", id);
+                            let resp = mode_tile(ui, id, label, handling == id, true);
+                            if !measuring && resp.clicked() {
+                                picked = Some(id);
                             }
+                            tiles.push((id, resp.id));
                         }
                     });
+                }
+
+                if !measuring
+                    && picked.is_none()
+                    && let Some(next_mode) = step_mode_tile_focus(ui, &tiles)
+                {
+                    picked = Some(next_mode);
+                }
+
+                if let Some(id) = picked {
+                    self.set_field_text("handling", id);
+                    if !area_only {
+                        handling = id.to_owned();
+                    }
+                    ui.ctx().request_repaint();
                 }
 
                 ui.add_space(3.0);
@@ -763,7 +801,6 @@ impl PdfPrintDialog {
                     "poster" => self.show_poster_mode(ui),
                     "multiple" => self.show_multiple_mode(ui),
                     "booklet" => self.show_booklet_mode(ui),
-                    "label" => self.show_label_mode(ui),
                     "id_card" => self.show_id_card_mode(ui),
                     "repeat" => self.show_repeat_mode(ui),
                     _ => self.show_size_mode(ui),
@@ -786,7 +823,9 @@ impl PdfPrintDialog {
             ui.horizontal(|ui| {
                 Radio::new("custom".to_owned()).label(Label::from(tl!("Custom scale:").to_owned())).show(ui);
                 ui.add_enabled_ui(custom_enabled, |ui| {
-                    if ui.add(egui::DragValue::new(&mut scale).range(*CUSTOM_SCALE.start()..=*CUSTOM_SCALE.end()).speed(1.0).suffix("%")).changed() {
+                    let resp = ui.add(egui::DragValue::new(&mut scale).range(*CUSTOM_SCALE.start()..=*CUSTOM_SCALE.end()).speed(1.0).suffix("%"));
+                    label_control(ui, resp.id, tl!("Custom scale"));
+                    if resp.changed() {
                         scale_changed = true;
                     }
                 });
@@ -798,20 +837,64 @@ impl PdfPrintDialog {
         if scale_changed {
             self.set_field_number("custom_scale", scale);
         }
+        let auto_rot = self.fields.bool("size_auto_rotate").unwrap_or(false);
+        let cb = Checkbox::new(Bind::given(auto_rot)).label(Label::from(tl!("Auto-rotate pages").to_owned())).id_salt("size_auto_rotate").show(ui);
+        if let Some(on) = cb.value().copied() {
+            self.set_field_bool("size_auto_rotate", on);
+        }
     }
 
     fn show_poster_mode(&mut self, ui: &mut Ui) {
-        let mut scale = self.fields.number("poster_scale").unwrap_or(200.0);
+        let mode = self.fields.text("poster_mode").unwrap_or("scale").to_owned();
+        let mode_entries = [
+            Entry::new("scale".to_owned(), tl!("Tile scale (%)")),
+            Entry::new("2x2".to_owned(), tl!("2 × 2 sheets")),
+            Entry::new("3x3".to_owned(), tl!("3 × 3 sheets")),
+            Entry::new("4x4".to_owned(), tl!("4 × 4 sheets")),
+            Entry::new("custom".to_owned(), tl!("Custom grid")),
+        ];
         ui.horizontal(|ui| {
-            ui.label(tl!("Tile scale:"));
-            if ui.add(egui::DragValue::new(&mut scale).range(10.0..=1000.0).speed(1.0).suffix("%")).changed() {
-                self.set_field_number("poster_scale", scale);
+            ui.label(tl!("Poster layout"));
+            let picked =
+                Select::new(Label::from(tl!("Poster layout").to_owned()), Bind::given(mode.clone()), &mode_entries).id_salt("poster_mode").show(ui);
+            if let Some(val) = picked.value() {
+                self.set_field_text("poster_mode", val.clone());
             }
         });
+        if mode == "scale" {
+            let mut scale = self.fields.number("poster_scale").unwrap_or(200.0);
+            ui.horizontal(|ui| {
+                ui.label(tl!("Tile scale:"));
+                let resp = ui.add(egui::DragValue::new(&mut scale).range(10.0..=1000.0).speed(1.0).suffix("%"));
+                label_control(ui, resp.id, tl!("Tile scale:").trim_end_matches(':'));
+                if resp.changed() {
+                    self.set_field_number("poster_scale", scale);
+                }
+            });
+        } else if mode == "custom" {
+            let mut cols = self.fields.number("poster_cols").unwrap_or(2.0);
+            let mut rows = self.fields.number("poster_rows").unwrap_or(2.0);
+            ui.horizontal(|ui| {
+                ui.label(tl!("Columns"));
+                let c_resp = ui.add(egui::DragValue::new(&mut cols).range(1.0..=MAX_POSTER_AXIS as f64).speed(0.1));
+                label_control(ui, c_resp.id, tl!("Columns"));
+                if c_resp.changed() {
+                    self.set_field_number("poster_cols", cols.round());
+                }
+                ui.label(tl!("Rows"));
+                let r_resp = ui.add(egui::DragValue::new(&mut rows).range(1.0..=MAX_POSTER_AXIS as f64).speed(0.1));
+                label_control(ui, r_resp.id, tl!("Rows"));
+                if r_resp.changed() {
+                    self.set_field_number("poster_rows", rows.round());
+                }
+            });
+        }
         let mut overlap = self.fields.number("overlap").unwrap_or(18.0);
         ui.horizontal(|ui| {
             ui.label(tl!("Overlap:"));
-            if ui.add(egui::DragValue::new(&mut overlap).range(0.0..=144.0).speed(1.0).suffix(" pt")).changed() {
+            let resp = ui.add(egui::DragValue::new(&mut overlap).range(0.0..=144.0).speed(1.0).suffix(" pt"));
+            label_control(ui, resp.id, tl!("Overlap:").trim_end_matches(':'));
+            if resp.changed() {
                 self.set_field_number("overlap", overlap);
             }
         });
@@ -819,6 +902,12 @@ impl PdfPrintDialog {
         let cb = Checkbox::new(Bind::given(cut)).label(Label::from(tl!("Cut marks").to_owned())).id_salt("cut_marks").show(ui);
         if let Some(on) = cb.value().copied() {
             self.set_field_bool("cut_marks", on);
+        }
+        let auto_rot = self.fields.bool("poster_auto_rotate").unwrap_or(false);
+        let rot =
+            Checkbox::new(Bind::given(auto_rot)).label(Label::from(tl!("Auto-rotate poster").to_owned())).id_salt("poster_auto_rotate").show(ui);
+        if let Some(on) = rot.value().copied() {
+            self.set_field_bool("poster_auto_rotate", on);
         }
     }
 
@@ -846,11 +935,15 @@ impl PdfPrintDialog {
             let mut rows = self.fields.number("rows").unwrap_or(1.0);
             ui.horizontal(|ui| {
                 ui.label(tl!("Columns"));
-                if ui.add(egui::DragValue::new(&mut cols).range(1.0..=MAX_GRID as f64).speed(0.1)).changed() {
+                let c_resp = ui.add(egui::DragValue::new(&mut cols).range(1.0..=MAX_GRID as f64).speed(0.1));
+                label_control(ui, c_resp.id, tl!("Columns"));
+                if c_resp.changed() {
                     self.set_field_number("cols", cols.round());
                 }
                 ui.label(tl!("Rows"));
-                if ui.add(egui::DragValue::new(&mut rows).range(1.0..=MAX_GRID as f64).speed(0.1)).changed() {
+                let r_resp = ui.add(egui::DragValue::new(&mut rows).range(1.0..=MAX_GRID as f64).speed(0.1));
+                label_control(ui, r_resp.id, tl!("Rows"));
+                if r_resp.changed() {
                     self.set_field_number("rows", rows.round());
                 }
             });
@@ -870,6 +963,22 @@ impl PdfPrintDialog {
                 .show(ui);
             if let Some(val) = picked.value() {
                 self.set_field_text("order", val.clone());
+            }
+        });
+        let mut gap = self.fields.number("multiple_gap").unwrap_or(0.0);
+        let suffix = format!(" {}", self.view.unit_suffix);
+        ui.horizontal(|ui| {
+            ui.label(tl!("Cell spacing"));
+            let resp = ui.add(
+                egui::DragValue::new(&mut gap)
+                    .range(0.0..=self.view.max_grid_gap)
+                    .speed(self.view.unit_speed)
+                    .fixed_decimals(self.view.unit_decimals)
+                    .suffix(suffix),
+            );
+            label_control(ui, resp.id, tl!("Cell spacing"));
+            if resp.changed() {
+                self.set_field_number("multiple_gap", gap);
             }
         });
         let border = self.fields.bool("border").unwrap_or(false);
@@ -917,25 +1026,37 @@ impl PdfPrintDialog {
                 self.set_field_text("binding", val.clone());
             }
         });
+        let mut gutter = self.fields.number("booklet_gutter").unwrap_or(0.0);
+        let suffix = format!(" {}", self.view.unit_suffix);
+        ui.horizontal(|ui| {
+            ui.label(tl!("Centre gutter"));
+            let resp = ui.add(
+                egui::DragValue::new(&mut gutter)
+                    .range(0.0..=self.view.max_booklet_gutter)
+                    .speed(self.view.unit_speed)
+                    .fixed_decimals(self.view.unit_decimals)
+                    .suffix(suffix),
+            );
+            label_control(ui, resp.id, tl!("Centre gutter"));
+            if resp.changed() {
+                self.set_field_number("booklet_gutter", gutter);
+            }
+        });
         let mut creep = self.fields.number("creep").unwrap_or(0.0);
         ui.horizontal(|ui| {
             ui.label(tl!("Creep:").trim_end_matches(':'));
-            if ui.add(egui::DragValue::new(&mut creep).range(0.0..=pdfcraft_engine::print::MAX_CREEP).speed(0.05).suffix(" pt")).changed() {
+            let resp = ui.add(egui::DragValue::new(&mut creep).range(0.0..=pdfcraft_engine::print::MAX_CREEP).speed(0.05).suffix(" pt"));
+            label_control(ui, resp.id, tl!("Creep:").trim_end_matches(':'));
+            if resp.changed() {
                 self.set_field_number("creep", creep);
             }
         });
-    }
-
-    fn show_label_mode(&mut self, ui: &mut Ui) {
-        let flip = self.fields.bool("label_flip").unwrap_or(false);
-        let cb = Checkbox::new(Bind::given(flip)).label(Label::from(tl!("Turn upside down (180°)").to_owned())).id_salt("label_flip").show(ui);
-        if let Some(on) = cb.value().copied() {
-            self.set_field_bool("label_flip", on);
+        let auto_rot = self.fields.bool("booklet_auto_rotate").unwrap_or(false);
+        let rot =
+            Checkbox::new(Bind::given(auto_rot)).label(Label::from(tl!("Auto-rotate pages").to_owned())).id_salt("booklet_auto_rotate").show(ui);
+        if let Some(on) = rot.value().copied() {
+            self.set_field_bool("booklet_auto_rotate", on);
         }
-        muted_caption(
-            ui,
-            tl!("Cuts each page to its printed area, turns it upright and fits it to the sheet without stretching. One label per sheet."),
-        );
     }
 
     fn show_id_card_mode(&mut self, ui: &mut Ui) {
@@ -985,23 +1106,41 @@ impl PdfPrintDialog {
         group_box(ui, Some(tl!("Paper")), |ui| {
             ui.add_enabled_ui(!busy, |ui| {
                 let free = self.own_dialog_note().is_none();
-                if !self.duplex_by_layout {
+                let to_file = matches!(self.state.settings.destination, Destination::File);
+                let driver_no_duplex = self.view.printer_two_sided == Some(false);
+                if self.duplex_by_layout {
+                    let subset = self.fields.text("booklet_subset").unwrap_or("both");
+                    let status = if to_file {
+                        tl!("Two-sided: Save as PDF writes imposed sheets (print two-sided on the short edge).")
+                    } else if subset == "front" || subset == "back" {
+                        tl!("Two-sided: Off (single-sided pass)")
+                    } else if driver_no_duplex {
+                        tl!("Two-sided: Printer driver does not support automatic duplex; configure in Properties… or print Front/Back separately.")
+                    } else {
+                        tl!("Two-sided: Flip on short edge (fixed for Booklet)")
+                    };
+                    muted_caption(ui, status);
+                } else {
                     let duplexes: [Entry<Option<Duplex>>; 4] = [
                         Entry::new(None, words.printer_default.clone()),
                         Entry::new(Some(Duplex::Off), words.one_sided.clone()),
                         Entry::new(Some(Duplex::LongEdge), words.long_edge.clone()),
                         Entry::new(Some(Duplex::ShortEdge), words.short_edge.clone()),
                     ];
+                    let duplex_enabled = free && !to_file && !driver_no_duplex;
                     ui.horizontal(|ui| {
                         ui.label(format!("{}:", words.duplex.as_str()));
                         let picked = Select::new(words.duplex.clone(), Bind::given(self.state.settings.duplex), &duplexes)
-                            .enabled(free)
+                            .enabled(duplex_enabled)
                             .id_salt("duplex")
                             .show(ui);
                         if let Some(duplex) = picked.value().copied() {
                             self.state.settings.duplex = duplex;
                         }
                     });
+                    if to_file {
+                        muted_caption(ui, tl!("Two-sided printing applies only when printing to a printer."));
+                    }
                 }
 
                 // Paper selector
@@ -1115,17 +1254,35 @@ impl PdfPrintDialog {
     fn show_orientation_group(&mut self, ui: &mut Ui, busy: bool) {
         group_box(ui, Some(tl!("Orientation:").trim_end_matches(':')), |ui| {
             ui.add_enabled_ui(!busy, |ui| {
-                let current = self.fields.text("orientation").unwrap_or("auto").to_owned();
+                let handling = self.fields.text("handling").unwrap_or("size");
+                let fixed_portrait = handling == "id_card";
+                let fixed_landscape = handling == "booklet";
+                let current = if fixed_portrait {
+                    "portrait".to_owned()
+                } else if fixed_landscape {
+                    "landscape".to_owned()
+                } else {
+                    self.fields.text("orientation").unwrap_or("auto").to_owned()
+                };
                 let entries = [
                     Entry::new("auto".to_owned(), tl!("Auto portrait/landscape")),
                     Entry::new("portrait".to_owned(), tl!("Portrait")),
                     Entry::new("landscape".to_owned(), tl!("Landscape")),
                 ];
                 let picked = Select::new(Label::from(tl!("Orientation:").trim_end_matches(':').to_owned()), Bind::given(current), &entries)
+                    .enabled(!fixed_portrait && !fixed_landscape)
                     .id_salt("orientation")
                     .show(ui);
-                if let Some(val) = picked.value() {
+                if !fixed_portrait
+                    && !fixed_landscape
+                    && let Some(val) = picked.value()
+                {
                     self.set_field_text("orientation", val.clone());
+                }
+                if fixed_portrait {
+                    muted_caption(ui, tl!("ID card (DNI) always prints in portrait orientation."));
+                } else if fixed_landscape {
+                    muted_caption(ui, tl!("Booklet sheets always print in landscape orientation."));
                 }
             });
         });
@@ -1206,8 +1363,21 @@ impl PdfPrintDialog {
                 ui.label(RichText::new(sheet.readout.as_str()).small());
             }
 
+            let vp_h = ui.ctx().content_rect().height();
+            let preview_h = (vp_h - 330.0).clamp(230.0, 410.0);
+            let preview_a11y = match &self.preview_pager {
+                Some(pager) => {
+                    let shown_str = pager.shown.to_string();
+                    let count_str = pager.count.to_string();
+                    let sheet_str = crate::i18n::fmt(tl!("Sheet {shown} of {count}"), &[("shown", &shown_str), ("count", &count_str)]);
+                    format!("{}, {sheet_str}", tl!("Preview"))
+                }
+                None => tl!("Preview").to_owned(),
+            };
+
             ui.add_space(4.0);
-            paper_px = paint_sheet_preview(ui, sheet, self.state.settings.grayscale);
+            (paper_px, jumped) =
+                paint_previews(ui, sheet, self.view.poster_overview.as_ref(), self.state.settings.grayscale, preview_h, &preview_a11y);
             ui.add_space(4.0);
 
             // Bottom pager bar: [<] [slider] [>] Sheet X of Y
@@ -1259,50 +1429,176 @@ impl PdfPrintDialog {
     }
 }
 
-/// Subtle bordered group box matching the compact desktop dialog style, using theme colors.
+fn token_color([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+fn label_control(ui: &Ui, id: egui::Id, label: &str) {
+    ui.ctx().accesskit_node_builder(id, |b| {
+        b.set_label(label.to_owned());
+    });
+}
+
+/// Subtle bordered group box matching the compact desktop dialog style, using theme tokens.
 fn group_box(ui: &mut Ui, title: Option<&str>, add_contents: impl FnOnce(&mut Ui)) {
-    let visuals = ui.visuals();
-    let frame = Frame::NONE
-        .fill(visuals.faint_bg_color)
-        .stroke(visuals.widgets.noninteractive.bg_stroke)
-        .corner_radius(CornerRadius::same(3))
-        .inner_margin(Margin::symmetric(8, 6));
+    let env = Env::of(ui);
+    let colors = &env.tokens.color;
+    let fill = token_color(colors.surface.raised.0);
+    let edge = token_color(colors.line.control_edge.0);
+    let heading_ink = token_color(colors.text.normal.0);
+    let thin = env.tokens.stroke.thin.max(1.0);
+    let frame = Frame::NONE.fill(fill).stroke(Stroke::new(thin, edge)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(8, 6));
     frame.show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         if let Some(title) = title {
-            ui.label(RichText::new(title).strong().small());
+            ui.label(RichText::new(title).strong().small().color(heading_ink));
             ui.add_space(2.0);
         }
         add_contents(ui);
     });
 }
 
-/// Compact toggle button for Page Sizing & Handling modes.
-fn mode_tile(ui: &mut Ui, label: &str, active: bool, enabled: bool) -> bool {
-    let visuals = ui.visuals();
-    let fill = if active { visuals.selection.bg_fill } else { visuals.widgets.inactive.weak_bg_fill };
-    let stroke = if active { visuals.selection.stroke } else { visuals.widgets.inactive.bg_stroke };
-    let text_color = if active { visuals.selection.stroke.color } else { visuals.text_color() };
-    let button = egui::Button::new(RichText::new(label).small().color(text_color)).fill(fill).stroke(stroke).corner_radius(CornerRadius::same(2));
-    ui.add_enabled(enabled, button).clicked()
+/// Event filter for focused sizing/handling mode tiles: arrow keys step within the tile group
+/// rather than triggering egui's spatial focus jump across columns, while Tab and Escape remain free.
+const MODE_TILE_FOCUS_FILTER: egui::EventFilter = egui::EventFilter {
+    tab: false,
+    horizontal_arrows: true,
+    vertical_arrows: true,
+    escape: false,
+};
+
+/// Advances focus and selection across enabled mode tiles on arrow key presses.
+fn step_mode_tile_focus(ui: &Ui, tiles: &[(&'static str, egui::Id)]) -> Option<&'static str> {
+    if tiles.len() <= 1 {
+        return None;
+    }
+    let focused_id = ui.ctx().memory(|m| m.focused())?;
+    let focused_idx = tiles.iter().position(|(_, id)| *id == focused_id)?;
+    let delta = ui.input(|i| {
+        if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::ArrowDown) {
+            Some(1isize)
+        } else if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowUp) {
+            Some(-1isize)
+        } else {
+            None
+        }
+    })?;
+    let next_idx = (focused_idx as isize + delta).rem_euclid(tiles.len() as isize) as usize;
+    let (next_mode, next_id) = tiles[next_idx];
+    ui.ctx().memory_mut(|m| {
+        m.request_focus_with_filter(next_id, MODE_TILE_FOCUS_FILTER);
+        m.move_focus(egui::FocusDirection::None);
+    });
+    Some(next_mode)
+}
+
+fn tile_galley(ui: &Ui, text: RichText) -> std::sync::Arc<egui::Galley> {
+    egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button)
+}
+
+/// Keyboard-accessible mode selector tile for Page Sizing & Handling using theme tokens.
+/// Uses a persistent explicit widget `Id` and isolates `craft_ui`'s invisible measuring passes so
+/// layout re-measurements neither shift tile IDs nor call `Memory::ignore_focus` on the focused tile.
+fn mode_tile(ui: &mut Ui, id_salt: &str, label: &str, active: bool, enabled: bool) -> egui::Response {
+    let env = Env::of(ui);
+    let colors = &env.tokens.color;
+    let accent = token_color(colors.accent.solid.0);
+    let on_accent = token_color(colors.text.on_accent.0);
+    let surface = token_color(colors.surface.canvas.0);
+    let edge = token_color(colors.line.control_edge.0);
+    let normal_ink = token_color(colors.text.normal.0);
+    let disabled_ink = token_color(colors.text.disabled.0);
+    let thin = env.tokens.stroke.thin.max(1.0);
+
+    let tile_id = egui::Id::new(("pdfcraft_print_mode_tile", id_salt));
+    let strong_galley = tile_galley(ui, RichText::new(label).small().strong());
+    let galley = if active { strong_galley.clone() } else { tile_galley(ui, RichText::new(label).small()) };
+    let pad = ui.spacing().button_padding;
+    let width = galley.size().x.max(strong_galley.size().x) + pad.x * 2.0;
+    let height = (galley.size().y.max(strong_galley.size().y) + pad.y * 2.0).max(ui.spacing().interact_size.y);
+    let (_, rect) = ui.allocate_space(vec2(width, height));
+
+    let measuring = craft_ui::runtime::measure::active(ui.ctx()) || ui.is_sizing_pass();
+    if measuring {
+        return ui.interact(rect, tile_id.with("measure"), Sense::hover());
+    }
+
+    let effective_enabled = enabled && ui.is_enabled();
+    let text_color = if !effective_enabled {
+        disabled_ink
+    } else if active {
+        on_accent
+    } else {
+        normal_ink
+    };
+
+    let resp = ui.interact_opt(rect, tile_id, Sense::click(), egui::InteractOptions { enabled: effective_enabled, ..Default::default() });
+    if effective_enabled && (resp.has_focus() || resp.clicked()) {
+        ui.ctx().memory_mut(|m| m.request_focus_with_filter(resp.id, MODE_TILE_FOCUS_FILTER));
+    }
+    if let Some(cursor) = ui.visuals().interact_cursor
+        && effective_enabled
+        && resp.hovered()
+    {
+        ui.ctx().set_cursor_icon(cursor);
+    }
+
+    let fill = if active && effective_enabled { accent } else { surface };
+    let stroke = if active && effective_enabled {
+        Stroke::new((thin * 2.0).max(2.0), accent)
+    } else if effective_enabled && resp.hovered() {
+        Stroke::new(thin, accent)
+    } else {
+        Stroke::new(thin, edge)
+    };
+    ui.painter().rect(rect, CornerRadius::same(4), fill, stroke, StrokeKind::Inside);
+    let text_pos = pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5);
+    ui.painter().galley_with_override_text_color(text_pos, galley, text_color);
+
+    if active {
+        // Non-colour active indicator: crisp underline bar along the bottom edge of the active tile.
+        let bar_color = if effective_enabled { on_accent } else { disabled_ink };
+        let bar = Rect::from_min_max(pos2(rect.min.x + 4.0, rect.max.y - 2.5), pos2(rect.max.x - 4.0, rect.max.y - 0.5));
+        ui.painter().rect_filled(bar, CornerRadius::same(1), bar_color);
+    }
+
+    if resp.has_focus() {
+        let ring_color = if active { normal_ink } else { accent };
+        ui.painter().rect_stroke(rect.expand(1.5), CornerRadius::same(5), Stroke::new(2.0, ring_color), StrokeKind::Outside);
+    }
+
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, effective_enabled, active, label));
+    ui.ctx().accesskit_node_builder(resp.id, |b| {
+        b.set_role(egui::accesskit::Role::RadioButton);
+        b.set_label(label.to_owned());
+        b.set_toggled(if active { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+    });
+    resp
 }
 
 fn muted_caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).small().color(ui.visuals().weak_text_color()));
+    let muted = token_color(Env::of(ui).tokens.color.text.muted.0);
+    ui.label(RichText::new(text).small().color(muted));
 }
 
 /// Paints the live print sheet preview inside a well and returns the drawn paper size in physical pixels.
-fn paint_sheet_preview(ui: &mut Ui, sheet: &PrintSheet, grayscale: bool) -> Option<[u32; 2]> {
+fn paint_sheet_preview(ui: &mut Ui, sheet: &PrintSheet, grayscale: bool, height: f32, accessible_label: &str) -> Option<[u32; 2]> {
     let width = ui.available_width().max(180.0);
-    let desired = vec2(width, 250.0);
-    let (rect, _response) = ui.allocate_exact_size(desired, Sense::hover());
-    let (extreme_bg, border_stroke, text_color, weak_text) = {
-        let v = ui.visuals();
-        (v.extreme_bg_color, v.widgets.noninteractive.bg_stroke, v.text_color(), v.weak_text_color())
-    };
+    let desired = vec2(width, height);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::hover());
+    ui.ctx().accesskit_node_builder(response.id, |b| {
+        b.set_role(egui::accesskit::Role::Image);
+        b.set_label(accessible_label.to_owned());
+    });
+
+    let env = Env::of(ui);
+    let colors = &env.tokens.color;
+    let well_bg = token_color(colors.surface.canvas.0);
+    let well_border = Stroke::new(env.tokens.stroke.thin.max(1.0), token_color(colors.line.control_edge.0));
+    let text_color = token_color(colors.text.normal.0);
     let painter = ui.painter_at(rect);
 
-    painter.rect(rect, CornerRadius::same(2), extreme_bg, border_stroke, StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(3), well_bg, well_border, StrokeKind::Inside);
 
     if let SheetContent::Message(message) = &sheet.content {
         let text = message.as_str();
@@ -1329,31 +1625,220 @@ fn paint_sheet_preview(ui: &mut Ui, sheet: &PrintSheet, grayscale: bool) -> Opti
     let to_screen = |p: Pos2| pos2(paper_rect.min.x + p.x * scale, paper_rect.min.y + p.y * scale);
     let rect_to_screen = |r: Rect| Rect::from_min_max(to_screen(r.min), to_screen(r.max));
 
-    // Printed paper is white in every theme.
+    // Printed paper is white in every theme; content drawn on paper uses dark ink for >= 4.5:1 contrast.
     painter.rect_filled(paper_rect, 0.0, Color32::WHITE);
 
     let tint = if grayscale { Color32::from_gray(235) } else { Color32::WHITE };
+    let paper_placeholder_ink = Color32::from_gray(35);
     if let SheetContent::Pages(pages) = &sheet.content {
         let clipped = ui.painter_at(paper_rect.intersect(rect));
         for page in pages {
-            paint_sheet_page(&clipped, page, &to_screen, tint, weak_text);
+            paint_sheet_page(&clipped, page, &to_screen, tint, paper_placeholder_ink);
         }
     }
 
-    let border_stroke = Stroke::new(1.0, Color32::from_gray(90));
+    let border_stroke = Stroke::new(1.0, Color32::from_gray(60));
     for border in &sheet.borders {
         painter.rect_stroke(rect_to_screen(*border), 0.0, border_stroke, StrokeKind::Inside);
     }
-    let cut_stroke = Stroke::new(0.75, Color32::from_gray(140));
+    let cut_stroke = Stroke::new(0.75, Color32::from_gray(110));
     for [from, to] in &sheet.cuts {
         painter.line_segment([to_screen(*from), to_screen(*to)], cut_stroke);
     }
-    painter.rect_stroke(paper_rect, 0.0, Stroke::new(1.0, Color32::from_gray(70)), StrokeKind::Outside);
+    painter.rect_stroke(paper_rect, 0.0, Stroke::new(1.0, Color32::from_gray(85)), StrokeKind::Outside);
 
     let ppp = ui.ctx().pixels_per_point();
     let px_w = (paper_rect.width() * ppp).round().max(1.0) as u32;
     let px_h = (paper_rect.height() * ppp).round().max(1.0) as u32;
     Some([px_w, px_h])
+}
+
+fn paint_previews(
+    ui: &mut Ui,
+    sheet: &PrintSheet,
+    overview: Option<&PosterOverview>,
+    grayscale: bool,
+    height: f32,
+    accessible_name: &str,
+) -> (Option<[u32; 2]>, Option<usize>) {
+    let Some(overview) = overview else {
+        return (paint_sheet_preview(ui, sheet, grayscale, height, accessible_name), None);
+    };
+    let overview_width = 180.0;
+    let sheet_width = ui.available_width() - overview_width - ui.spacing().item_spacing.x;
+    if sheet_width < 200.0 {
+        let paper = paint_sheet_preview(ui, sheet, grayscale, (height - 112.0).clamp(185.0, 305.0), accessible_name);
+        ui.add_space(5.0);
+        return (paper, paint_poster_overview(ui, overview, grayscale));
+    }
+    ui.horizontal_top(|ui| {
+        let paper = ui
+            .allocate_ui_with_layout(vec2(sheet_width, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(sheet_width);
+                paint_sheet_preview(ui, sheet, grayscale, height, accessible_name)
+            })
+            .inner;
+        let selected = ui
+            .allocate_ui_with_layout(vec2(overview_width, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(overview_width);
+                paint_poster_overview(ui, overview, grayscale)
+            })
+            .inner;
+        (paper, selected)
+    })
+    .inner
+}
+
+/// Paints the compact Poster overview showing all tiles from the exact same `PosterTile` geometry.
+/// Returns `Some(sheet_index)` when the user selects another tile by click or keyboard arrows.
+fn paint_poster_overview(ui: &mut Ui, overview: &PosterOverview, grayscale: bool) -> Option<usize> {
+    let tile = overview.tile;
+    let (mw, mh) = tile.mosaic_size;
+    if !(mw.is_finite() && mh.is_finite() && mw > 0.0 && mh > 0.0 && tile.cols > 0 && tile.rows > 0) {
+        return None;
+    }
+
+    let cols_s = tile.cols.to_string();
+    let rows_s = tile.rows.to_string();
+    let row_s = (tile.row + 1).to_string();
+    let col_s = (tile.col + 1).to_string();
+    let visible_label = crate::i18n::fmt(
+        tl!("Poster overview ({cols} × {rows} — Row {row}, Col {col})"),
+        &[("cols", &cols_s), ("rows", &rows_s), ("row", &row_s), ("col", &col_s)],
+    );
+    let env = Env::of(ui);
+    let colors = &env.tokens.color;
+    let normal_ink = token_color(colors.text.normal.0);
+    let well_bg = token_color(colors.surface.canvas.0);
+    let edge = token_color(colors.line.control_edge.0);
+    let accent = token_color(colors.accent.solid.0);
+    let on_accent = token_color(colors.text.on_accent.0);
+    let thin = env.tokens.stroke.thin.max(1.0);
+
+    ui.label(RichText::new(&visible_label).small().strong().color(normal_ink));
+
+    let width = ui.available_width().max(180.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 86.0), Sense::click());
+    let accessible_label = crate::i18n::fmt(tl!("{label}. Use arrow keys or click a tile to preview it."), &[("label", &visible_label)]);
+    ui.ctx().accesskit_node_builder(response.id, |b| {
+        b.set_role(egui::accesskit::Role::Group);
+        b.set_label(accessible_label);
+    });
+
+    let painter = ui.painter_at(rect);
+    painter.rect(rect, CornerRadius::same(3), well_bg, Stroke::new(thin, edge), StrokeKind::Inside);
+
+    let inner = rect.shrink(6.0);
+    if !(inner.width() > 4.0 && inner.height() > 4.0) {
+        return None;
+    }
+    let scale = (inner.width() / mw as f32).min(inner.height() / mh as f32);
+    let mosaic_size = vec2(mw as f32 * scale, mh as f32 * scale);
+    let mosaic_rect = Rect::from_center_size(inner.center(), mosaic_size);
+    // Mosaic coordinates run y-up; screen coordinates run y-down.
+    let to_screen = |x: f64, y: f64| pos2(mosaic_rect.min.x + x as f32 * scale, mosaic_rect.max.y - y as f32 * scale);
+
+    painter.rect_filled(mosaic_rect, 0.0, Color32::WHITE);
+
+    // Draw the scaled poster content (identical `content_rect` and `rotated` state as output).
+    let [cx0, cy0, cx1, cy1] = tile.content_rect;
+    let content_rect = Rect::from_min_max(to_screen(cx0, cy1), to_screen(cx1, cy0));
+    if let Some(tex_id) = overview.texture {
+        let tint = if grayscale { Color32::from_gray(235) } else { Color32::WHITE };
+        let corners = if tile.rotated {
+            [content_rect.left_bottom(), content_rect.left_top(), content_rect.right_top(), content_rect.right_bottom()]
+        } else {
+            [content_rect.left_top(), content_rect.right_top(), content_rect.right_bottom(), content_rect.left_bottom()]
+        };
+        let uvs = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
+        let mut mesh = Mesh::with_texture(tex_id);
+        for (pos, uv) in corners.into_iter().zip(uvs) {
+            mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: tint });
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(Shape::mesh(mesh));
+    } else {
+        painter.rect_filled(content_rect, 0.0, Color32::from_gray(232));
+        painter.rect_stroke(content_rect, 0.0, Stroke::new(0.75, Color32::from_gray(140)), StrokeKind::Inside);
+    }
+
+    let (tw, th) = tile.tile_size;
+    let (stepx, stepy) = (tw - tile.overlap, th - tile.overlap);
+    let mut jumped = None;
+    let clicked_pos = response.clicked().then(|| response.interact_pointer_pos()).flatten();
+    if response.clicked() {
+        response.request_focus();
+    }
+
+    let mut active_rect = None;
+    for r in 0..tile.rows {
+        for c in 0..tile.cols {
+            let mx0 = c as f64 * stepx;
+            let my1 = mh - r as f64 * stepy;
+            let tile_rect = Rect::from_min_max(to_screen(mx0, my1), to_screen(mx0 + tw, my1 - th));
+            if let Some(pos) = clicked_pos
+                && tile_rect.contains(pos)
+            {
+                jumped = Some(overview.first_sheet + r * tile.cols + c);
+            }
+            if c == tile.col && r == tile.row {
+                active_rect = Some(tile_rect);
+            } else {
+                painter.rect_stroke(tile_rect, 0.0, Stroke::new(0.75, Color32::from_gray(110)), StrokeKind::Inside);
+                if tile_rect.width() >= 14.0 && tile_rect.height() >= 12.0 {
+                    let num = (r * tile.cols + c + 1).to_string();
+                    painter.text(tile_rect.center(), egui::Align2::CENTER_CENTER, num, egui::FontId::proportional(8.5), Color32::from_gray(55));
+                }
+            }
+        }
+    }
+
+    // Highlight active tile with colour + thick outer frame + contrasting inner frame + badge.
+    if let Some(active) = active_rect {
+        let tint = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 44);
+        painter.rect_filled(active, 0.0, tint);
+        painter.rect_stroke(active, 0.0, Stroke::new(2.25, accent), StrokeKind::Inside);
+        if active.width() >= 8.0 && active.height() >= 8.0 {
+            painter.rect_stroke(active.shrink(2.25), 0.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+        }
+        let num = (tile.row * tile.cols + tile.col + 1).to_string();
+        if active.width() >= 14.0 && active.height() >= 12.0 {
+            let badge = Rect::from_center_size(active.center(), vec2(active.width().min(18.0), active.height().min(13.0)));
+            painter.rect_filled(badge, CornerRadius::same(2), accent);
+            painter.text(badge.center(), egui::Align2::CENTER_CENTER, num, egui::FontId::proportional(9.0), on_accent);
+        } else {
+            painter.circle_filled(active.center(), 2.5, accent);
+        }
+    }
+
+    painter.rect_stroke(mosaic_rect, 0.0, Stroke::new(1.0, Color32::from_gray(85)), StrokeKind::Outside);
+
+    if response.has_focus() {
+        painter.rect_stroke(rect, CornerRadius::same(3), Stroke::new(2.0, accent), StrokeKind::Inside);
+        let (dc, dr) = ui.input(|i| {
+            if i.key_pressed(Key::ArrowLeft) {
+                (-1isize, 0isize)
+            } else if i.key_pressed(Key::ArrowRight) {
+                (1, 0)
+            } else if i.key_pressed(Key::ArrowUp) {
+                (0, -1)
+            } else if i.key_pressed(Key::ArrowDown) {
+                (0, 1)
+            } else {
+                (0, 0)
+            }
+        });
+        if dc != 0 || dr != 0 {
+            let nc = (tile.col as isize + dc).clamp(0, tile.cols as isize - 1) as usize;
+            let nr = (tile.row as isize + dr).clamp(0, tile.rows as isize - 1) as usize;
+            if nc != tile.col || nr != tile.row {
+                jumped = Some(overview.first_sheet + nr * tile.cols + nc);
+            }
+        }
+    }
+
+    jumped
 }
 
 fn paint_sheet_page(painter: &egui::Painter, page: &SheetPage, to_screen: &impl Fn(Pos2) -> Pos2, tint: Color32, fallback_ink: Color32) {
@@ -1369,8 +1854,8 @@ fn paint_sheet_page(painter: &egui::Painter, page: &SheetPage, to_screen: &impl 
         painter.add(Shape::mesh(mesh));
     } else {
         let rect = Rect::from_points(&corners);
-        painter.rect_filled(rect, 0.0, Color32::from_gray(242));
-        painter.rect_stroke(rect, 0.0, Stroke::new(0.75, Color32::from_gray(190)), StrokeKind::Inside);
+        painter.rect_filled(rect, 0.0, Color32::from_gray(236));
+        painter.rect_stroke(rect, 0.0, Stroke::new(0.75, Color32::from_gray(140)), StrokeKind::Inside);
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, &page.number, egui::FontId::proportional(11.0), fallback_ink);
     }
 }

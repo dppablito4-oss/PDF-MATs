@@ -64,7 +64,7 @@ fn print_ready() -> Vec<u8> {
         d.set(b"Contents".to_vec(), Object::Ref(contents));
     })
     .unwrap();
-    let settings = Settings { pages: vec![0], paper: (200.0, 300.0), layout: Layout::Size(SizeMode::Actual), ..Settings::default() };
+    let settings = Settings { pages: vec![0], paper: (200.0, 300.0), layout: Layout::size(SizeMode::Actual), ..Settings::default() };
     impose(&doc, &settings).unwrap()
 }
 

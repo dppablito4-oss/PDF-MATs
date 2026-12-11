@@ -2,7 +2,7 @@
 //! dialog options.
 
 use pdfcraft_engine::PrinterMarks;
-use pdfcraft_engine::print::{self, Binding, BookletSubset, Layout, Orientation, PAPERS, PageOrder, SizeMode, Subset, spool};
+use pdfcraft_engine::print::{self, Binding, BookletSubset, Layout, Orientation, PAPERS, PageOrder, PosterSizing, SizeMode, Subset, spool};
 use serde_json::{Value, json};
 
 use crate::{Args, Automation, Result, ToolError, failed, write_atomic};
@@ -78,7 +78,7 @@ fn printer_marks(a: &Args, layout: &Layout, name: &str, (y, m, d): (i64, u32, u3
     if !PrinterMarks::WEIGHTS.contains(&marks.line_weight) {
         return Err(bad(format!("marks_weight must be from {} to {} points", PrinterMarks::WEIGHTS.start(), PrinterMarks::WEIGHTS.end())));
     }
-    if !matches!(layout, Layout::Size(_)) {
+    if !matches!(layout, Layout::Size { .. }) {
         return Err(bad("printer marks print one page a sheet: use layout fit, actual, shrink or custom"));
     }
     Ok(Some(marks))
@@ -319,8 +319,14 @@ impl Automation {
         };
         let pages = print::select_pages(count, a.opt_str("pages")?, &labels, subset, a.opt_bool("reverse")?.unwrap_or(false))
             .map_err(|e| bad(e.to_string()))?;
+        let mm_to_pt = 72.0 / 25.4;
+        let max_gap_mm = print::MAX_GRID_GAP / mm_to_pt;
+        let max_gutter_mm = print::MAX_BOOKLET_GUTTER / mm_to_pt;
         let layout = match a.opt_str("layout")?.unwrap_or("fit") {
-            "custom" => Layout::Size(SizeMode::Custom(a.opt_num("scale")?.ok_or_else(|| bad("custom needs scale (percent)"))?)),
+            "custom" => Layout::Size {
+                mode: SizeMode::Custom(a.opt_num("scale")?.ok_or_else(|| bad("custom needs scale (percent)"))?),
+                auto_rotate: a.opt_bool("auto_rotate")?.unwrap_or(false),
+            },
             "multiple" => {
                 // Custom pages per sheet: `cols` across by `rows` down, both or neither.
                 let grid = match (a.opt_int("cols")?, a.opt_int("rows")?) {
@@ -343,6 +349,11 @@ impl Automation {
                     "cut-stack" => PageOrder::CutStack,
                     o => return Err(bad(format!("unknown order {o:?}"))),
                 };
+                let gap = match a.opt_num("cell_spacing_mm")? {
+                    Some(mm) if (0.0..=max_gap_mm + 1e-6).contains(&mm) => (mm * mm_to_pt).min(print::MAX_GRID_GAP),
+                    Some(_) => return Err(bad(format!("cell_spacing_mm must be between 0 and {max_gap_mm:.1}"))),
+                    None => print::DEFAULT_GRID_GAP,
+                };
                 match grid.unwrap_or_else(|| Layout::multiple(per)) {
                     Layout::Multiple { cols, rows, per_sheet, custom, .. } => Layout::Multiple {
                         cols,
@@ -352,25 +363,57 @@ impl Automation {
                         border: a.opt_bool("border")?.unwrap_or(false),
                         auto_rotate: a.opt_bool("auto_rotate")?.unwrap_or(true),
                         custom,
+                        gap,
                     },
                     l => l,
                 }
             }
-            "booklet" => Layout::Booklet {
-                subset: match a.opt_str("booklet_subset")?.unwrap_or("both") {
-                    "both" => BookletSubset::BothSides,
-                    "front" => BookletSubset::FrontOnly,
-                    "back" => BookletSubset::BackOnly,
-                    s => return Err(bad(format!("unknown booklet_subset {s:?}"))),
-                },
-                binding: if a.opt_str("binding")? == Some("right") { Binding::Right } else { Binding::Left },
-                creep: a.opt_num("creep")?.unwrap_or(0.0),
-            },
-            "poster" => Layout::Poster {
-                scale: a.opt_num("scale")?.unwrap_or(200.0),
-                overlap: a.opt_num("overlap")?.unwrap_or(18.0),
-                cut_marks: a.opt_bool("cut_marks")?.unwrap_or(true),
-            },
+            "booklet" => {
+                let gutter = match a.opt_num("gutter_mm")? {
+                    Some(mm) if (0.0..=max_gutter_mm + 1e-6).contains(&mm) => (mm * mm_to_pt).min(print::MAX_BOOKLET_GUTTER),
+                    Some(_) => return Err(bad(format!("gutter_mm must be between 0 and {max_gutter_mm:.1}"))),
+                    None => 0.0,
+                };
+                Layout::Booklet {
+                    subset: match a.opt_str("booklet_subset")?.unwrap_or("both") {
+                        "both" => BookletSubset::BothSides,
+                        "front" => BookletSubset::FrontOnly,
+                        "back" => BookletSubset::BackOnly,
+                        s => return Err(bad(format!("unknown booklet_subset {s:?}"))),
+                    },
+                    binding: if a.opt_str("binding")? == Some("right") { Binding::Right } else { Binding::Left },
+                    creep: a.opt_num("creep")?.unwrap_or(0.0),
+                    gutter,
+                    auto_rotate: a.opt_bool("auto_rotate")?.unwrap_or(false),
+                }
+            }
+            "poster" => {
+                let sizing = match (a.opt_int("poster_cols")?, a.opt_int("poster_rows")?) {
+                    (None, None) => PosterSizing::Scale(a.opt_num("scale")?.unwrap_or(200.0)),
+                    (Some(cols), Some(rows)) => {
+                        if a.get("scale").is_some() {
+                            return Err(bad("give scale, or poster_cols and poster_rows, not both"));
+                        }
+                        let (Some(cols), Some(rows)) = (usize::try_from(cols).ok(), usize::try_from(rows).ok()) else {
+                            return Err(bad(format!("poster_cols and poster_rows must each be 1 to {}", print::MAX_GRID)));
+                        };
+                        if !(1..=print::MAX_GRID).contains(&cols) || !(1..=print::MAX_GRID).contains(&rows) {
+                            return Err(bad(format!("poster_cols and poster_rows must each be 1 to {}", print::MAX_GRID)));
+                        }
+                        if cols.checked_mul(rows).is_none_or(|n| n > print::MAX_POSTER_SHEETS) {
+                            return Err(bad(format!("the poster would need more than {} sheets", print::MAX_POSTER_SHEETS)));
+                        }
+                        PosterSizing::Grid { cols, rows }
+                    }
+                    _ => return Err(bad("a poster grid needs both poster_cols and poster_rows")),
+                };
+                Layout::Poster {
+                    sizing,
+                    overlap: a.opt_num("overlap")?.unwrap_or(18.0),
+                    cut_marks: a.opt_bool("cut_marks")?.unwrap_or(true),
+                    auto_rotate: a.opt_bool("auto_rotate")?.unwrap_or(false),
+                }
+            }
             "id-card" => {
                 let enlarged = match a.opt_num("scale")?.unwrap_or(100.0) {
                     100.0 => false,
@@ -392,7 +435,10 @@ impl Automation {
                 }
                 Layout::Repeat { width: size("piece_width_mm")?, height: size("piece_height_mm")?, copies: copies as usize }
             }
-            l => Layout::Size(print::names::parse_size_mode(l, 100.0).ok_or_else(|| bad(format!("unknown layout {l:?}")))?),
+            l => Layout::Size {
+                mode: print::names::parse_size_mode(l, 100.0).ok_or_else(|| bad(format!("unknown layout {l:?}")))?,
+                auto_rotate: a.opt_bool("auto_rotate")?.unwrap_or(false),
+            },
         };
         if !matches!(layout, Layout::Repeat { .. }) && ["piece_width_mm", "piece_height_mm", "piece_copies"].iter().any(|key| a.get(key).is_some()) {
             return Err(bad("piece_width_mm, piece_height_mm and piece_copies need layout repeat"));
@@ -400,16 +446,50 @@ impl Automation {
         if !matches!(layout, Layout::IdCard { .. }) && a.get("swap_faces").is_some() {
             return Err(bad("swap_faces needs layout id-card"));
         }
+        if !matches!(layout, Layout::Multiple { .. }) && a.get("cell_spacing_mm").is_some() {
+            return Err(bad("cell_spacing_mm needs layout multiple"));
+        }
+        if !matches!(layout, Layout::Booklet { .. }) && a.get("gutter_mm").is_some() {
+            return Err(bad("gutter_mm needs layout booklet"));
+        }
+        if !matches!(layout, Layout::Poster { .. }) && (a.get("poster_cols").is_some() || a.get("poster_rows").is_some()) {
+            return Err(bad("poster_cols and poster_rows need layout poster"));
+        }
+        if matches!(layout, Layout::IdCard { .. } | Layout::Repeat { .. }) && a.get("auto_rotate").is_some() {
+            return Err(bad("auto_rotate is not supported for id-card or repeat"));
+        }
         let marks = printer_marks(a, &layout, &self.doc(a)?.name, self.session.today())?;
         let printer = a.opt_str("printer")?;
+        let asked_duplex = a.opt_str("duplex")?;
+        if printer.is_none() && matches!(asked_duplex, Some("long-edge" | "short-edge")) {
+            return Err(bad("two-sided printing applies only when printing to a printer, not when saving a PDF"));
+        }
         // The printer whose driver a booklet's both sides were decided for. The job goes to it by
         // name, so "default" can't become another printer while the document is rendered. The
         // queues are listed without asking every driver (#2192); only this one is asked.
         let mut asked = None;
-        let duplex = job_duplex(a.opt_str("duplex")?.unwrap_or("off"), &layout, || {
+        let mut driver_two_sided = None;
+        let mut duplex = job_duplex(asked_duplex.unwrap_or("off"), &layout, || {
             asked = printer.and_then(|p| printer_in(spool::printer_queues(), p));
-            spool::two_sided(&asked.as_ref()?.name)
+            driver_two_sided = spool::two_sided(&asked.as_ref()?.name);
+            driver_two_sided
         })?;
+        // For explicit two-sided requests on non-booklet layouts to a printer, check real driver support
+        // so we never silently claim automatic duplex succeeded when the driver does not accept it.
+        if printer.is_some()
+            && !matches!(layout, Layout::Booklet { .. })
+            && matches!(duplex, Some(spool::Duplex::LongEdge | spool::Duplex::ShortEdge))
+        {
+            asked = printer.and_then(|p| printer_in(spool::printer_queues(), p));
+            driver_two_sided = asked.as_ref().and_then(|p| spool::two_sided(&p.name));
+            if driver_two_sided == Some(false) {
+                duplex = None;
+            }
+        }
+        let duplex_unsupported = printer.is_some()
+            && driver_two_sided == Some(false)
+            && (matches!(layout, Layout::Booklet { subset: BookletSubset::BothSides, .. })
+                || matches!(asked_duplex, Some("long-edge" | "short-edge")));
         if (a.opt_int("cols")?.is_some() || a.opt_int("rows")?.is_some()) && !matches!(layout, Layout::Multiple { .. }) {
             return Err(bad("cols and rows need layout multiple"));
         }
@@ -529,6 +609,11 @@ impl Automation {
                 let flatten = job.printer.as_deref().is_some_and(spool::gdi_driver);
                 let bytes = pdfcraft_engine::spooler::spooler_copy(bytes, &mut job, flatten);
                 out["job"] = json!(spool::submit(&bytes, &job).map_err(|e| failed(e.to_string()))?);
+                if duplex_unsupported {
+                    out["duplex_supported"] = json!(false);
+                    out["warning"] =
+                        json!("This printer's driver does not accept automatic two-sided settings; the job used the driver's own setting.");
+                }
             }
         }
         Ok(out)
@@ -582,7 +667,7 @@ mod tests {
     /// they look the printer up.
     #[test]
     fn a_booklet_decides_two_sided_itself() {
-        let booklet = |subset| Layout::Booklet { subset, binding: Binding::Left, creep: 0.0 };
+        let booklet = |subset| Layout::Booklet { subset, binding: Binding::Left, creep: 0.0, gutter: 0.0, auto_rotate: false };
         let unread = || -> Option<bool> { panic!("the printer's two-sided support is read for nothing") };
         for asked in ["printer", "off", "long-edge", "short-edge"] {
             assert_eq!(job_duplex(asked, &booklet(BookletSubset::BothSides), || Some(true)).ok(), Some(Some(spool::Duplex::ShortEdge)), "{asked}");
@@ -592,7 +677,7 @@ mod tests {
             assert_eq!(job_duplex(asked, &booklet(BookletSubset::BackOnly), unread).ok(), Some(Some(spool::Duplex::Off)), "{asked}");
         }
         assert!(job_duplex("sideways", &booklet(BookletSubset::BothSides), || None).is_err());
-        assert_eq!(job_duplex("long-edge", &Layout::Size(SizeMode::Fit), unread).ok(), Some(Some(spool::Duplex::LongEdge)), "other layouts keep it");
+        assert_eq!(job_duplex("long-edge", &Layout::size(SizeMode::Fit), unread).ok(), Some(Some(spool::Duplex::LongEdge)), "other layouts keep it");
     }
 
     /// #5772: a booklet's printer is found by name, or as the default for "default", and only

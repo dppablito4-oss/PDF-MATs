@@ -7,7 +7,7 @@ fn marks() -> PrinterMarks {
 }
 
 fn actual(pages: Vec<usize>) -> print::Settings {
-    print::Settings { pages, layout: print::Layout::Size(print::SizeMode::Actual), ..Default::default() }
+    print::Settings { pages, layout: print::Layout::size(print::SizeMode::Actual), ..Default::default() }
 }
 
 /// The pixels on the first sheet that aren't white.

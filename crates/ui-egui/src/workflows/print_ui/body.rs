@@ -133,7 +133,6 @@ fn handling_control(d: &PrintDraft) -> Param {
         (Handling::Multiple, row_label(tl!("Pages per sheet:"))),
         (Handling::Booklet, lbl(tl!("Booklet"))),
         (Handling::Poster, lbl(tl!("Poster"))),
-        (Handling::Label, lbl(tl!("Label"))),
         (Handling::IdCard, lbl(tl!("ID card (DNI)"))),
         (Handling::Repeat, lbl(tl!("Repeat at fixed size"))),
     ];
@@ -155,7 +154,7 @@ pub(super) fn build(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, has_area:
         sections.push(section);
     }
     sections.push(pages_section(d, sizes.len(), units, has_area));
-    sections.push(sizing_section(d));
+    sections.push(sizing_section(d, units));
     sections.push(paper_section(d, sizes, units, no_printers));
     sections.push(advanced_section(d));
     sections
@@ -341,10 +340,28 @@ fn pages_section(d: &PrintDraft, count: usize, units: Unit, has_area: bool) -> P
     )
 }
 
-fn sizing_section(d: &PrintDraft) -> PrintSection {
+fn poster_mode_id(d: &PrintDraft) -> &'static str {
+    if !d.poster_grid {
+        return "scale";
+    }
+    if d.poster_custom_grid {
+        return "custom";
+    }
+    match (d.poster_cols, d.poster_rows) {
+        (2, 2) => "2x2",
+        (3, 3) => "3x3",
+        (4, 4) => "4x4",
+        _ => "custom",
+    }
+}
+
+fn sizing_section(d: &PrintDraft, units: Unit) -> PrintSection {
     let on = |tab: &'static str| move |p: Param| p.visible_when("handling", tab);
-    let (size, poster, multiple, booklet, label) = (on("size"), on("poster"), on("multiple"), on("booklet"), on("label"));
+    let (size, poster, multiple, booklet) = (on("size"), on("poster"), on("multiple"), on("booklet"));
     let mut params = vec![handling_control(d)];
+    let kind = unit_kind(units);
+    let decimals = units.decimals() as u32;
+    let per_pt = units.per_point();
 
     let sizing = vec![
         ("fit".to_owned(), lbl(tl!("Fit"))),
@@ -359,12 +376,7 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
     params.push(size(
         number("custom_scale", lbl(tl!("Custom scale")), scale, d.custom_scale, 1.0, 0, UnitKind::Percent).visible_when("size", "custom"),
     ));
-
-    params.push(label(note(
-        "note.label",
-        tl!("Cuts each page to its printed area, turns it upright and fits it to the sheet without stretching. One label per sheet."),
-    )));
-    params.push(label(check("label_flip", lbl(tl!("Turn upside down (180°)")), d.label_flip)));
+    params.push(size(check("size_auto_rotate", lbl(tl!("Auto-rotate pages")), d.size_auto_rotate)));
 
     let id_card = on("id_card");
     params.push(id_card(choice(
@@ -393,9 +405,30 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
         tl!("Each page fits proportionally inside the specified dimensions. Set copies to 0 to fill one sheet per source page."),
     )));
 
-    params.push(poster(number("poster_scale", row_label(tl!("Tile scale:")), (10.0, 1000.0), d.poster_scale, 1.0, 0, UnitKind::Percent)));
+    let poster_modes = vec![
+        ("scale".to_owned(), lbl(tl!("Tile scale (%)"))),
+        ("2x2".to_owned(), lbl(tl!("2 × 2 sheets"))),
+        ("3x3".to_owned(), lbl(tl!("3 × 3 sheets"))),
+        ("4x4".to_owned(), lbl(tl!("4 × 4 sheets"))),
+        ("custom".to_owned(), lbl(tl!("Custom grid"))),
+    ];
+    params.push(poster(choice("poster_mode", lbl(tl!("Poster layout")), poster_modes, poster_mode_id(d))));
+    params.push(
+        poster(number("poster_scale", row_label(tl!("Tile scale:")), (10.0, 1000.0), d.poster_scale, 1.0, 0, UnitKind::Percent))
+            .visible_when("poster_mode", "scale"),
+    );
+    let poster_axis = (1.0, print::MAX_POSTER_AXIS as f64);
+    params.push(
+        poster(number("poster_cols", lbl(tl!("Columns")), poster_axis, d.poster_cols as f64, 1.0, 0, UnitKind::Columns))
+            .visible_when("poster_mode", "custom"),
+    );
+    params.push(
+        poster(number("poster_rows", lbl(tl!("Rows")), poster_axis, d.poster_rows as f64, 1.0, 0, UnitKind::Columns))
+            .visible_when("poster_mode", "custom"),
+    );
     params.push(poster(number("overlap", row_label(tl!("Overlap:")), (0.0, 144.0), d.overlap, 1.0, 0, UnitKind::Points)));
     params.push(poster(check("cut_marks", lbl(tl!("Cut marks")), d.cut_marks)));
+    params.push(poster(check("poster_auto_rotate", lbl(tl!("Auto-rotate poster")), d.poster_auto_rotate)));
 
     let mut per_sheet: Vec<(String, Label)> = PER_SHEET.iter().map(|n| (n.to_string(), lbl(n.to_string()))).collect();
     per_sheet.push((CUSTOM_GRID.to_owned(), lbl(tl!("Custom"))));
@@ -415,6 +448,15 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
         ],
     );
     params.push(multiple(choice("order", row_label(tl!("Page order:")), order, id_of(&ORDER, d.order))));
+    params.push(multiple(number(
+        "multiple_gap",
+        lbl(tl!("Cell spacing")),
+        (0.0, print::MAX_GRID_GAP * per_pt),
+        d.multiple_gap * per_pt,
+        units.speed(),
+        decimals,
+        kind,
+    )));
     params.push(multiple(check("border", lbl(tl!("Print page border")), d.border)));
     params.push(multiple(check("auto_rotate", lbl(tl!("Auto-rotate pages")), d.auto_rotate)));
     params.push(
@@ -436,11 +478,21 @@ fn sizing_section(d: &PrintDraft) -> PrintSection {
     params.push(booklet(choice("booklet_subset", row_label(tl!("Booklet subset:")), subset, id_of(&BOOKLET, d.booklet_subset))));
     let binding = options(&BINDING, vec![(Binding::Left, lbl(tl!("Left"))), (Binding::Right, lbl(tl!("Right")))]);
     params.push(booklet(choice("binding", row_label(tl!("Binding:")), binding, id_of(&BINDING, d.binding))));
+    params.push(booklet(number(
+        "booklet_gutter",
+        lbl(tl!("Centre gutter")),
+        (0.0, print::MAX_BOOKLET_GUTTER * per_pt),
+        d.booklet_gutter * per_pt,
+        units.speed(),
+        decimals,
+        kind,
+    )));
     params.push(booklet(
         number("creep", row_label(tl!("Creep:")), (0.0, print::MAX_CREEP), d.creep, 0.05, 2, UnitKind::Points).tooltip(lbl(tl!(
             "Moves each sheet's pages toward the fold by this much more than the sheet outside it, so the margins match once the booklet is folded and trimmed."
         ))),
     ));
+    params.push(booklet(check("booklet_auto_rotate", lbl(tl!("Auto-rotate pages")), d.booklet_auto_rotate)));
 
     PrintSection::new(lbl(tl!("Page Sizing & Handling")), params)
 }
@@ -469,19 +521,28 @@ pub(super) fn fields_from_draft(d: &PrintDraft) -> DialogFields {
     f.set("range", d.range.clone());
     f.set("subset", id_of(&SUBSET, d.subset));
     f.set("reverse", d.reverse);
+    let per_pt = d.units.per_point();
     f.set("handling", id_of(&HANDLING, d.handling));
     f.set("size", print::names::size_mode(d.size));
     f.set("custom_scale", d.custom_scale);
+    f.set("size_auto_rotate", d.size_auto_rotate);
     f.set("per_sheet", if d.custom_grid { CUSTOM_GRID.to_owned() } else { d.per_sheet.to_string() });
     f.set("cols", d.cols as f64);
     f.set("rows", d.rows as f64);
     f.set("order", id_of(&ORDER, d.order));
+    f.set("multiple_gap", d.multiple_gap * per_pt);
     f.set("border", d.border);
     f.set("auto_rotate", d.auto_rotate);
     f.set("booklet_subset", id_of(&BOOKLET, d.booklet_subset));
     f.set("binding", id_of(&BINDING, d.binding));
+    f.set("booklet_gutter", d.booklet_gutter * per_pt);
     f.set("creep", d.creep);
+    f.set("booklet_auto_rotate", d.booklet_auto_rotate);
+    f.set("poster_mode", poster_mode_id(d));
     f.set("poster_scale", d.poster_scale);
+    f.set("poster_cols", d.poster_cols as f64);
+    f.set("poster_rows", d.poster_rows as f64);
+    f.set("poster_auto_rotate", d.poster_auto_rotate);
     f.set("overlap", d.overlap);
     f.set("cut_marks", d.cut_marks);
     f.set("label_flip", d.label_flip);
@@ -574,6 +635,11 @@ pub(super) fn draft_from_fields(d: &mut PrintDraft, f: &DialogFields, edited: &[
     {
         d.size = mode;
     }
+    if on("size_auto_rotate")
+        && let Some(v) = f.bool("size_auto_rotate")
+    {
+        d.size_auto_rotate = v;
+    }
     if on("per_sheet")
         && let Some(t) = text("per_sheet")
     {
@@ -600,6 +666,11 @@ pub(super) fn draft_from_fields(d: &mut PrintDraft, f: &DialogFields, edited: &[
     {
         d.order = v;
     }
+    if on("multiple_gap")
+        && let Some(v) = num("multiple_gap")
+    {
+        d.multiple_gap = (v / d.units.per_point()).clamp(0.0, print::MAX_GRID_GAP);
+    }
     if on("border")
         && let Some(v) = f.bool("border")
     {
@@ -620,15 +691,73 @@ pub(super) fn draft_from_fields(d: &mut PrintDraft, f: &DialogFields, edited: &[
     {
         d.binding = v;
     }
+    if on("booklet_gutter")
+        && let Some(v) = num("booklet_gutter")
+    {
+        d.booklet_gutter = (v / d.units.per_point()).clamp(0.0, print::MAX_BOOKLET_GUTTER);
+    }
     if on("creep")
         && let Some(v) = num("creep")
     {
         d.creep = v.clamp(0.0, print::MAX_CREEP);
     }
+    if on("booklet_auto_rotate")
+        && let Some(v) = f.bool("booklet_auto_rotate")
+    {
+        d.booklet_auto_rotate = v;
+    }
+    if on("poster_mode")
+        && let Some(mode) = text("poster_mode")
+    {
+        d.sheet = 0;
+        match mode {
+            "scale" => d.poster_grid = false,
+            "2x2" => {
+                d.poster_grid = true;
+                d.poster_custom_grid = false;
+                (d.poster_cols, d.poster_rows) = (2, 2);
+            }
+            "3x3" => {
+                d.poster_grid = true;
+                d.poster_custom_grid = false;
+                (d.poster_cols, d.poster_rows) = (3, 3);
+            }
+            "4x4" => {
+                d.poster_grid = true;
+                d.poster_custom_grid = false;
+                (d.poster_cols, d.poster_rows) = (4, 4);
+            }
+            "custom" => {
+                d.poster_grid = true;
+                d.poster_custom_grid = true;
+            }
+            _ => {}
+        }
+    }
+    let poster_dim = |v: f64| (v.round().max(1.0) as usize).min(print::MAX_POSTER_AXIS);
+    if on("poster_cols")
+        && let Some(v) = num("poster_cols")
+    {
+        d.poster_grid = true;
+        d.poster_custom_grid = true;
+        d.poster_cols = poster_dim(v);
+    }
+    if on("poster_rows")
+        && let Some(v) = num("poster_rows")
+    {
+        d.poster_grid = true;
+        d.poster_custom_grid = true;
+        d.poster_rows = poster_dim(v);
+    }
     if on("poster_scale")
         && let Some(v) = num("poster_scale")
     {
         d.poster_scale = v;
+    }
+    if on("poster_auto_rotate")
+        && let Some(v) = f.bool("poster_auto_rotate")
+    {
+        d.poster_auto_rotate = v;
     }
     if on("overlap")
         && let Some(v) = num("overlap")

@@ -55,6 +55,8 @@ pub struct PrintDraft {
     pub handling: Handling,
     pub size: SizeMode,
     pub custom_scale: f64,
+    /// Per-page auto-rotation for [`Handling::Size`].
+    pub size_auto_rotate: bool,
     pub per_sheet: usize,
     /// Pages per sheet: Custom, `cols` across by `rows` down instead of `per_sheet`.
     pub custom_grid: bool,
@@ -63,11 +65,25 @@ pub struct PrintDraft {
     pub order: PageOrder,
     pub border: bool,
     pub auto_rotate: bool,
+    /// Spacing between cells in [`Handling::Multiple`], in points.
+    pub multiple_gap: f64,
     pub booklet_subset: BookletSubset,
     pub binding: Binding,
     /// Booklet creep compensation, points per sheet.
     pub creep: f64,
+    /// Booklet centre gutter between facing pages, in points.
+    pub booklet_gutter: f64,
+    /// Per-page auto-rotation for [`Handling::Booklet`].
+    pub booklet_auto_rotate: bool,
     pub poster_scale: f64,
+    /// Poster sizing mode: `true` tiles across `poster_cols × poster_rows` sheets instead of `poster_scale`.
+    pub poster_grid: bool,
+    /// Keep the custom grid controls visible even when their values match a preset.
+    pub poster_custom_grid: bool,
+    pub poster_cols: usize,
+    pub poster_rows: usize,
+    /// Whole-poster auto-rotation for [`Handling::Poster`].
+    pub poster_auto_rotate: bool,
     pub overlap: f64,
     pub cut_marks: bool,
     pub id_card_enlarged: bool,
@@ -141,6 +157,7 @@ impl Default for PrintDraft {
             handling: Handling::Size,
             size: SizeMode::Fit,
             custom_scale: 100.0,
+            size_auto_rotate: false,
             per_sheet: 2,
             custom_grid: false,
             cols: 2,
@@ -148,10 +165,18 @@ impl Default for PrintDraft {
             order: PageOrder::Horizontal,
             border: false,
             auto_rotate: true,
+            multiple_gap: print::DEFAULT_GRID_GAP,
             booklet_subset: BookletSubset::BothSides,
             binding: Binding::Left,
             creep: 0.0,
+            booklet_gutter: 0.0,
+            booklet_auto_rotate: false,
             poster_scale: 200.0,
+            poster_grid: false,
+            poster_custom_grid: false,
+            poster_cols: 2,
+            poster_rows: 2,
+            poster_auto_rotate: false,
             overlap: 18.0,
             cut_marks: true,
             id_card_enlarged: false,
@@ -458,10 +483,13 @@ impl PrintDraft {
 
     /// The engine settings for this draft (page count and labels from the document).
     pub fn settings(&self, count: usize, labels: &[String]) -> Result<print::Settings, String> {
-        let size = Layout::Size(match self.size {
-            SizeMode::Custom(_) => SizeMode::Custom(self.custom_scale),
-            m => m,
-        });
+        let size = Layout::Size {
+            mode: match self.size {
+                SizeMode::Custom(_) => SizeMode::Custom(self.custom_scale),
+                m => m,
+            },
+            auto_rotate: self.size_auto_rotate,
+        };
         let paper = self.paper_size();
         let raster = self.raster();
         // A selected area prints alone, its one page sized like a page of its own: Size is its
@@ -507,14 +535,40 @@ impl PrintDraft {
                     Layout::multiple(self.per_sheet)
                 };
                 match grid {
-                    Layout::Multiple { cols, rows, per_sheet, custom, .. } => {
-                        Layout::Multiple { cols, rows, per_sheet, order: self.order, border: self.border, auto_rotate: self.auto_rotate, custom }
-                    }
+                    Layout::Multiple { cols, rows, per_sheet, custom, .. } => Layout::Multiple {
+                        cols,
+                        rows,
+                        per_sheet,
+                        order: self.order,
+                        border: self.border,
+                        auto_rotate: self.auto_rotate,
+                        custom,
+                        gap: self.multiple_gap,
+                    },
                     other => other,
                 }
             }
-            Handling::Booklet => Layout::Booklet { subset: self.booklet_subset, binding: self.binding, creep: self.creep },
-            Handling::Poster => Layout::Poster { scale: self.poster_scale, overlap: self.overlap, cut_marks: self.cut_marks },
+            Handling::Booklet => Layout::Booklet {
+                subset: self.booklet_subset,
+                binding: self.binding,
+                creep: self.creep,
+                gutter: self.booklet_gutter,
+                auto_rotate: self.booklet_auto_rotate,
+            },
+            Handling::Poster => {
+                let sizing = if self.poster_grid {
+                    if !(1..=print::MAX_GRID).contains(&self.poster_cols) || !(1..=print::MAX_GRID).contains(&self.poster_rows) {
+                        return Err(tl!("Poster columns and rows must each be at least 1.").to_string());
+                    }
+                    if self.poster_cols.checked_mul(self.poster_rows).is_none_or(|n| n > print::MAX_POSTER_SHEETS) {
+                        return Err(tl!("The poster would need more than 1024 sheets.").to_string());
+                    }
+                    print::PosterSizing::Grid { cols: self.poster_cols, rows: self.poster_rows }
+                } else {
+                    print::PosterSizing::Scale(self.poster_scale)
+                };
+                Layout::Poster { sizing, overlap: self.overlap, cut_marks: self.cut_marks, auto_rotate: self.poster_auto_rotate }
+            }
             Handling::Label => Layout::Label { flip: self.label_flip },
             Handling::IdCard => Layout::IdCard { enlarged: self.id_card_enlarged, swap_faces: self.id_card_swap },
             Handling::Repeat => {

@@ -11852,6 +11852,78 @@ fn custom_pages_per_sheet_prints_the_grid_as_given() {
 }
 
 #[test]
+fn doc_print_supports_auto_rotate_spacing_poster_grids_booklet_gutter_and_honest_duplex() {
+    let dir = workdir("print-feedback");
+    std::fs::write(dir.join("pages.pdf"), fixture(4)).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "pages.pdf" }))["doc"].as_u64().unwrap();
+
+    // Standard fit with auto_rotate enabled/disabled under fixed orientation.
+    let fit_rot = ok(
+        &mut a,
+        "doc_print",
+        json!({ "doc": doc, "pages": "1", "layout": "fit", "orientation": "landscape", "auto_rotate": true, "path": "fit-rot.pdf" }),
+    );
+    assert_eq!(fit_rot["sheets"], 1);
+
+    // Multiple with configurable cell spacing in mm.
+    let nup = ok(
+        &mut a,
+        "doc_print",
+        json!({ "doc": doc, "layout": "multiple", "per_sheet": 4, "cell_spacing_mm": 8.0, "auto_rotate": true, "path": "nup-gap.pdf" }),
+    );
+    assert_eq!(nup["sheets"], 1);
+
+    // Poster grid by number of sheets + whole-poster auto-rotate.
+    let poster = ok(
+        &mut a,
+        "doc_print",
+        json!({ "doc": doc, "pages": "1", "layout": "poster", "poster_cols": 2, "poster_rows": 2, "auto_rotate": true, "path": "poster-2x2.pdf" }),
+    );
+    assert_eq!(poster["sheets"], 4);
+    let opened = ok(&mut a, "doc_open", json!({ "path": "poster-2x2.pdf" }))["doc"].as_u64().unwrap();
+    assert_eq!(ok(&mut a, "doc_info", json!({ "doc": opened }))["document"]["pages"], 4);
+    ok(&mut a, "doc_close", json!({ "doc": opened }));
+
+    // Booklet with physical centre gutter and auto-rotate.
+    let booklet =
+        ok(&mut a, "doc_print", json!({ "doc": doc, "layout": "booklet", "gutter_mm": 10.0, "auto_rotate": true, "path": "booklet-gutter.pdf" }));
+    assert_eq!(booklet["sheets"], 2);
+
+    // ID card remains vertical A4 even when landscape orientation is requested.
+    let card = ok(
+        &mut a,
+        "doc_print",
+        json!({ "doc": doc, "pages": "1-2", "layout": "id-card", "paper": "A4", "orientation": "landscape", "scale": 195, "path": "dni.pdf" }),
+    );
+    assert_eq!(card["sheets"], 1);
+    let dni = ok(&mut a, "doc_open", json!({ "path": "dni.pdf" }))["doc"].as_u64().unwrap();
+    let dni_page = &ok(&mut a, "doc_info", json!({ "doc": dni }))["pages"][0];
+    assert!(dni_page["width"].as_f64().unwrap() < dni_page["height"].as_f64().unwrap(), "DNI stays vertical: {dni_page}");
+    ok(&mut a, "doc_close", json!({ "doc": dni }));
+
+    // Validation & duplex honesty: saving a PDF never accepts physical duplex; out-of-range/mispaired params are refused.
+    for bad in [
+        json!({ "doc": doc, "layout": "fit", "duplex": "long-edge", "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "multiple", "duplex": "short-edge", "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "multiple", "cell_spacing_mm": -1.0, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "multiple", "cell_spacing_mm": 60.0, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "fit", "cell_spacing_mm": 5.0, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "booklet", "gutter_mm": -2.0, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "fit", "gutter_mm": 5.0, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "poster", "poster_cols": 2, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "poster", "poster_cols": 2, "poster_rows": 2, "scale": 200, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "poster", "poster_cols": 33, "poster_rows": 33, "path": "bad.pdf" }),
+        json!({ "doc": doc, "layout": "fit", "poster_cols": 2, "poster_rows": 2, "path": "bad.pdf" }),
+        json!({ "doc": doc, "pages": "1-2", "layout": "id-card", "auto_rotate": true, "path": "bad.pdf" }),
+    ] {
+        assert!(matches!(a.call("doc_print", &bad), Err(ToolError::InvalidArgs(_))), "{bad}");
+    }
+    assert!(!dir.join("bad.pdf").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn measurements_calibrate_draw_save_reopen_and_export() {
     let dir = workdir("measurements");
     let mut a = auto(&dir);

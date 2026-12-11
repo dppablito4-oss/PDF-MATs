@@ -806,7 +806,7 @@ pub fn tools() -> Vec<ToolDef> {
                 "rows": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Custom pages per sheet: rows down the sheet; give cols too, and no per_sheet." },
                 "order": { "type": "string", "enum": ["horizontal", "horizontal-reversed", "vertical", "vertical-reversed", "cut-stack"] },
                 "border": { "type": "boolean" },
-                "auto_rotate": { "type": "boolean" },
+                "auto_rotate": { "type": "boolean", "description": "Rotate pages (or the whole poster) by 90° when that better fits the assigned box. Supported by fit/actual/shrink/custom (default false), multiple (default true), booklet (default false) and poster (default false)." },
                 "booklet_subset": { "type": "string", "enum": ["both", "front", "back"] },
                 "binding": { "type": "string", "enum": ["left", "right"] },
                 "creep": { "type": "number", "minimum": 0, "maximum": 10, "description": "Booklet creep compensation: points each sheet's pages move toward the fold, times the sheet's place from the outside (default 0)." },
@@ -832,6 +832,10 @@ pub fn tools() -> Vec<ToolDef> {
                 "rendering_intent": { "type": "string", "enum": ["perceptual", "relative", "saturation", "absolute"], "description": "For color_management app: how colours the printer can't reach are mapped (default relative colorimetric)." },
                 "black_point_compensation": { "type": "boolean", "description": "For color_management app: map sRGB black onto the printer's darkest black, so shadows stay apart instead of clipping (default true; no effect with absolute)." },
             });
+            properties["cell_spacing_mm"] = json!({ "type": "number", "minimum": 0, "maximum": 50.8, "description": "With multiple, spacing between adjacent cells in millimetres (default ~2.12 mm / 6 pt)." });
+            properties["gutter_mm"] = json!({ "type": "number", "minimum": 0, "maximum": 50.8, "description": "With booklet, centre gutter between the two halves in millimetres (default 0)." });
+            properties["poster_cols"] = json!({ "type": "integer", "minimum": 1, "maximum": 99, "description": "With poster, tile across this many sheets horizontally; give poster_rows too, and no scale (poster_cols × poster_rows ≤ 1024)." });
+            properties["poster_rows"] = json!({ "type": "integer", "minimum": 1, "maximum": 99, "description": "With poster, tile across this many sheets vertically; give poster_cols too, and no scale (poster_cols × poster_rows ≤ 1024)." });
             properties["swap_faces"] = json!({ "type": "boolean", "description": "With id-card, put the second page of each pair above the first." });
             properties["piece_width_mm"] = json!({ "type": "number", "minimum": 1, "maximum": 5080, "description": "With repeat, the width in mm of a box that fits the original proportionally." });
             properties["piece_height_mm"] = json!({ "type": "number", "minimum": 1, "maximum": 5080, "description": "With repeat, the height in mm of a box that fits the original proportionally." });

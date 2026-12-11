@@ -568,7 +568,16 @@ fn custom_pages_per_sheet_takes_columns_by_rows() {
     let layout = d.settings(4, &[]).unwrap().layout;
     assert_eq!(
         layout,
-        Layout::Multiple { cols: 2, rows: 1, per_sheet: 2, order: PageOrder::Horizontal, border: false, auto_rotate: true, custom: true }
+        Layout::Multiple {
+            cols: 2,
+            rows: 1,
+            per_sheet: 2,
+            order: PageOrder::Horizontal,
+            border: false,
+            auto_rotate: true,
+            custom: true,
+            gap: pdfcraft_engine::print::DEFAULT_GRID_GAP,
+        }
     );
     assert_eq!(h.pager(), (1, 2));
     // A count outside 1 to 99 (set through the control channel) is explained, not drawn.
@@ -738,7 +747,7 @@ fn architectural_page_can_be_matched_at_100_percent() {
     assert_eq!(h.state().print_draft.paper_name(), "ARCH D (24 x 36 in)");
     let settings = h.state().print_draft.settings(1, &[]).unwrap();
     assert_eq!(settings.paper, (1728.0, 2592.0));
-    assert_eq!(settings.layout, pdfcraft_engine::print::Layout::Size(pdfcraft_engine::print::SizeMode::Actual));
+    assert_eq!(settings.layout, pdfcraft_engine::print::Layout::size(pdfcraft_engine::print::SizeMode::Actual));
 }
 
 #[test]
@@ -1940,4 +1949,148 @@ fn each_printer_keeps_whether_it_prints_the_pages_reversed() {
     r.pick(Some("Stacker"));
     r.settle();
     assert_eq!(reversed(&r), (to("Stacker"), true));
+}
+
+#[test]
+fn print_dialog_hides_label_mode_and_supports_keyboard_mode_selection() {
+    use pdfcraft_ui_egui::PrintHandling;
+    let mut h = harness();
+    h.open();
+    h.settle();
+
+    // Label is removed from the visible dialog and its accessible selector.
+    assert!(h.query_by_role_and_label(Role::RadioButton, "Label").is_none());
+    assert!(h.query_by_label("Label").is_none());
+
+    // Accessible preview surface is present and exposes a name starting with "Preview".
+    assert!(h.query_by(|n| n.role() == Role::Image && n.label().as_deref().is_some_and(|l| l.starts_with("Preview"))).is_some());
+
+    // Single page shows Auto-rotate pages checkbox.
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Auto-rotate pages").is_some());
+
+    // Keyboard arrow navigation moves focus and switches sizing/handling mode tiles.
+    let single = h.get_by_role_and_label(Role::RadioButton, "Single page");
+    assert_eq!(single.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    single.focus();
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.handling, PrintHandling::Multiple);
+    assert_eq!(h.get_by_role_and_label(Role::RadioButton, "Pages per sheet").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    assert!(h.query_by_role_and_label(Role::Label, "Cell spacing").is_some());
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Auto-rotate pages").is_some());
+
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.handling, PrintHandling::Booklet);
+    assert!(h.query_by_role_and_label(Role::Label, "Centre gutter").is_some());
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Auto-rotate pages").is_some());
+
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.handling, PrintHandling::Poster);
+    assert!(h.query_by_role_and_label(Role::Label, "Poster layout").is_some());
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Auto-rotate poster").is_some());
+
+    // Dialog and preview adapt cleanly to smaller windows without losing controls.
+    h.set_size(egui::vec2(780.0, 600.0));
+    h.run_steps(3);
+    assert!(h.query_by(|n| n.role() == Role::Image && n.label().as_deref().is_some_and(|l| l.starts_with("Preview"))).is_some());
+}
+
+#[test]
+fn poster_grid_overview_tracks_selected_tile_and_navigates_with_keyboard() {
+    let mut h = harness();
+    h.open();
+    h.settle();
+
+    h.set("handling", json!("poster"));
+    h.set("poster_mode", json!("2x2"));
+    assert_eq!(h.pager(), (1, 4));
+    let overview = h
+        .query_by(|n| n.role() == Role::Group && n.label().as_deref().is_some_and(|l| l.starts_with("Poster overview (2 × 2 — Row 1, Col 1)")))
+        .expect("accessible poster overview");
+    overview.focus();
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.pager(), (2, 4));
+    assert!(
+        h.query_by(|n| n.role() == Role::Group && n.label().as_deref().is_some_and(|l| l.starts_with("Poster overview (2 × 2 — Row 1, Col 2)")))
+            .is_some()
+    );
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.pager(), (4, 4));
+    assert!(
+        h.query_by(|n| n.role() == Role::Group && n.label().as_deref().is_some_and(|l| l.starts_with("Poster overview (2 × 2 — Row 2, Col 2)")))
+            .is_some()
+    );
+
+    h.set("poster_mode", json!("3x3"));
+    assert_eq!(h.pager(), (1, 9));
+    h.set("poster_mode", json!("4x4"));
+    assert_eq!(h.pager(), (1, 16));
+    h.set("poster_mode", json!("custom"));
+    assert!(h.query_by_role_and_label(Role::Label, "Columns").is_some(), "custom dimensions remain editable after choosing a preset");
+    h.set("poster_cols", json!(3));
+    h.set("poster_rows", json!(2));
+    assert_eq!(h.pager(), (1, 6));
+}
+
+#[test]
+fn id_card_keeps_vertical_sheet_and_preview_from_landscape_mode() {
+    let mut h = rig_on(saves(1), |app| {
+        let bytes = app.session.create_blank(242.6, 153.1, 2).unwrap();
+        app.open_bytes(&egui::Context::default(), "dni.pdf", None, bytes.as_ref().clone()).unwrap();
+    });
+    h.open();
+    h.settle();
+    h.set("paper", json!("A4"));
+    h.set("orientation", json!("landscape"));
+    h.set("handling", json!("id_card"));
+    h.run_steps(2);
+
+    assert!(h.query_by_label_contains("always prints in portrait").is_some());
+    assert_eq!(h.pager(), (1, 1));
+    h.pick(None);
+    h.ok();
+    assert!(!h.is_open());
+    let printed = pdfcraft_cos::Document::open(h.saved(0)).unwrap();
+    let pages = pdfcraft_model::pages(&printed);
+    assert_eq!(pages.len(), 1);
+    let size = pages[0].display_size(&printed);
+    assert!(size.0 < size.1, "saved ID card PDF must stay vertical A4: {size:?}");
+}
+
+#[test]
+fn duplex_control_reflects_destination_and_driver_capabilities() {
+    let mut h = harness();
+    h.state_mut().printer_source = Some(Arc::new(|| {
+        vec![
+            spool::Printer { two_sided: Some(true), ..printer("Duplex Laser", true) },
+            spool::Printer { two_sided: Some(false), ..printer("Simplex Inkjet", false) },
+        ]
+    }));
+    h.open();
+    h.settle();
+
+    // Save as PDF disables two-sided and explains it only applies to a printer.
+    h.pick(None);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("applies only when printing to a printer").is_some());
+
+    // Duplex-capable printer offers Two-sided in Single page, Multiple, and Poster.
+    h.pick(Some("Duplex Laser"));
+    h.settle();
+    for mode in ["size", "multiple", "poster"] {
+        h.set("handling", json!(mode));
+        let duplex_select =
+            h.query_all_by_role_and_label(Role::ComboBox, "Two-sided").find(|n| !n.accesskit_node().is_hidden()).expect("visible Two-sided selector");
+        assert!(!duplex_select.accesskit_node().is_disabled(), "{mode} should offer duplex on a duplex-capable printer");
+    }
+
+    // Booklet on a simplex-only printer honestly states automatic duplex is unsupported.
+    h.pick(Some("Simplex Inkjet"));
+    h.settle();
+    h.set("handling", json!("booklet"));
+    assert!(h.query_by_label_contains("does not support automatic duplex").is_some());
 }

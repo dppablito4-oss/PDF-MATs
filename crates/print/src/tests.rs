@@ -241,18 +241,18 @@ fn odd_and_even_count_positions_on_a_labelled_document() {
 #[test]
 fn size_modes() {
     let sizes = [(200.0, 300.0), (1000.0, 1500.0)];
-    let fit = layout(&sizes, &settings(vec![0, 1], Layout::Size(SizeMode::Fit))).unwrap();
+    let fit = layout(&sizes, &settings(vec![0, 1], Layout::size(SizeMode::Fit))).unwrap();
     let s0 = fit[0].placed[0].matrix.0[0];
     assert!(close(s0, 2.52), "min(576 / 200, 756 / 300): {s0}");
-    let actual = layout(&sizes, &settings(vec![0], Layout::Size(SizeMode::Actual))).unwrap();
+    let actual = layout(&sizes, &settings(vec![0], Layout::size(SizeMode::Actual))).unwrap();
     assert_eq!(actual[0].placed[0].matrix.0, [1.0, 0.0, 0.0, 1.0, 206.0, 246.0], "centred at 100%");
-    let shrink = layout(&sizes, &settings(vec![0, 1], Layout::Size(SizeMode::Shrink))).unwrap();
+    let shrink = layout(&sizes, &settings(vec![0, 1], Layout::size(SizeMode::Shrink))).unwrap();
     assert_eq!(shrink[0].placed[0].matrix.0[0], 1.0, "small pages stay at 100%");
     assert!(shrink[1].placed[0].matrix.0[0] < 1.0, "big pages shrink");
-    let custom = layout(&sizes, &settings(vec![0], Layout::Size(SizeMode::Custom(50.0)))).unwrap();
+    let custom = layout(&sizes, &settings(vec![0], Layout::size(SizeMode::Custom(50.0)))).unwrap();
     assert_eq!(custom[0].placed[0].matrix.0[0], 0.5);
     // Auto orientation turns the sheet for landscape pages.
-    let land = layout(&[(300.0, 200.0)], &settings(vec![0], Layout::Size(SizeMode::Fit))).unwrap();
+    let land = layout(&[(300.0, 200.0)], &settings(vec![0], Layout::size(SizeMode::Fit))).unwrap();
     assert_eq!(land[0].size, (792.0, 612.0));
 }
 
@@ -273,7 +273,16 @@ fn multiple_pages_per_sheet() {
         &sizes,
         &settings(
             vec![0, 1, 2],
-            Layout::Multiple { cols: 2, rows: 2, per_sheet: 4, order: PageOrder::Vertical, border: true, auto_rotate: false, custom: false },
+            Layout::Multiple {
+                cols: 2,
+                rows: 2,
+                per_sheet: 4,
+                order: PageOrder::Vertical,
+                border: true,
+                auto_rotate: false,
+                custom: false,
+                gap: DEFAULT_GRID_GAP,
+            },
         ),
     )
     .unwrap();
@@ -298,11 +307,28 @@ fn custom_pages_per_sheet_never_overfill_the_grid() {
     assert_eq!(pages(4), [vec![0, 1, 2, 3], vec![4, 5, 6]]);
     assert_eq!(pages(2), [vec![0, 1], vec![2, 3], vec![4, 5], vec![6]]);
     // Cut-stack piles take the requested count too.
-    let stacked = Layout::Multiple { cols: 2, rows: 2, per_sheet: 3, order: PageOrder::CutStack, border: false, auto_rotate: false, custom: false };
+    let stacked = Layout::Multiple {
+        cols: 2,
+        rows: 2,
+        per_sheet: 3,
+        order: PageOrder::CutStack,
+        border: false,
+        auto_rotate: false,
+        custom: false,
+        gap: DEFAULT_GRID_GAP,
+    };
     assert_eq!(sheet_pages(&layout(&sizes, &settings((0..7).collect(), stacked)).unwrap()), [vec![0, 3, 6], vec![1, 4], vec![2, 5]]);
     // A count larger than the grid is capped by the grid; no pages per sheet is refused.
-    let grid =
-        |per_sheet| Layout::Multiple { cols: 2, rows: 1, per_sheet, order: PageOrder::Horizontal, border: false, auto_rotate: false, custom: false };
+    let grid = |per_sheet| Layout::Multiple {
+        cols: 2,
+        rows: 1,
+        per_sheet,
+        order: PageOrder::Horizontal,
+        border: false,
+        auto_rotate: false,
+        custom: false,
+        gap: DEFAULT_GRID_GAP,
+    };
     assert_eq!(sheet_pages(&layout(&sizes[..3], &settings(vec![0, 1, 2], grid(9))).unwrap()), [vec![0, 1], vec![2]]);
     assert!(matches!(layout(&sizes, &settings(vec![0], grid(0))), Err(PrintError::Invalid(_))));
     // The imposed PDF has one page per sheet.
@@ -333,8 +359,16 @@ fn a_custom_grid_is_laid_out_as_given_on_the_chosen_sheet() {
     assert!(Layout::grid(0, 1).is_none() && Layout::grid(1, 0).is_none() && Layout::grid(100, 1).is_none() && Layout::grid(1, usize::MAX).is_none());
     assert_eq!(layout(&sizes, &settings(vec![0], grid(17, 17))).unwrap()[0].placed.len(), 1);
     assert!(matches!(layout(&sizes, &settings(vec![0], grid(99, 99))), Err(PrintError::Invalid(_))));
-    let hostile =
-        Layout::Multiple { cols: 100, rows: 1, per_sheet: 1, order: PageOrder::Horizontal, border: false, auto_rotate: false, custom: true };
+    let hostile = Layout::Multiple {
+        cols: 100,
+        rows: 1,
+        per_sheet: 1,
+        order: PageOrder::Horizontal,
+        border: false,
+        auto_rotate: false,
+        custom: true,
+        gap: DEFAULT_GRID_GAP,
+    };
     assert!(matches!(layout(&sizes, &settings(vec![0], hostile)), Err(PrintError::Invalid(_))));
 }
 
@@ -352,16 +386,26 @@ fn imposing_lists_the_pages_once() {
 #[test]
 fn booklets_pair_pages_for_folding() {
     let sizes = vec![(200.0, 300.0); 6];
-    let sheets =
-        layout(&sizes, &settings((0..6).collect(), Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep: 0.0 }))
-            .unwrap();
+    let sheets = layout(
+        &sizes,
+        &settings(
+            (0..6).collect(),
+            Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep: 0.0, gutter: 0.0, auto_rotate: false },
+        ),
+    )
+    .unwrap();
     // 6 pages pad to 8: sheet 1 front [8,1] → [blank, 0], back [1, 6]; sheet 2 front [5, 2], back [3, 4].
     assert_eq!(sheet_pages(&sheets), [vec![0], vec![1], vec![5, 2], vec![3, 4]]);
     assert!(sheets[0].placed[0].matrix.0[4] >= 395.9, "page 1 on the right half");
     assert_eq!(sheets[0].size, (792.0, 612.0));
-    let front =
-        layout(&sizes, &settings((0..6).collect(), Layout::Booklet { subset: BookletSubset::FrontOnly, binding: Binding::Right, creep: 0.0 }))
-            .unwrap();
+    let front = layout(
+        &sizes,
+        &settings(
+            (0..6).collect(),
+            Layout::Booklet { subset: BookletSubset::FrontOnly, binding: Binding::Right, creep: 0.0, gutter: 0.0, auto_rotate: false },
+        ),
+    )
+    .unwrap();
     assert_eq!(sheet_pages(&front), [vec![0], vec![2, 5]], "right binding mirrors the spread");
 }
 
@@ -370,8 +414,13 @@ fn booklets_pair_pages_for_folding() {
 #[test]
 fn booklet_creep_moves_inner_sheets_toward_the_fold() {
     let sizes = vec![(200.0, 300.0); 8];
-    let booklet =
-        |binding, creep| layout(&sizes, &settings((0..8).collect(), Layout::Booklet { subset: BookletSubset::BothSides, binding, creep })).unwrap();
+    let booklet = |binding, creep| {
+        layout(
+            &sizes,
+            &settings((0..8).collect(), Layout::Booklet { subset: BookletSubset::BothSides, binding, creep, gutter: 0.0, auto_rotate: false }),
+        )
+        .unwrap()
+    };
     for binding in [Binding::Left, Binding::Right] {
         let (flat, crept) = (booklet(binding, 0.0), booklet(binding, 2.0));
         assert_eq!(sheet_pages(&flat), sheet_pages(&crept));
@@ -392,7 +441,13 @@ fn booklet_creep_moves_inner_sheets_toward_the_fold() {
 fn booklet_creep_is_refused_when_it_is_not_a_small_positive_amount() {
     let sizes = vec![(200.0, 300.0); 8];
     let booklet = |sizes: &[(f64, f64)], creep| {
-        layout(sizes, &settings((0..sizes.len()).collect(), Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep }))
+        layout(
+            sizes,
+            &settings(
+                (0..sizes.len()).collect(),
+                Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep, gutter: 0.0, auto_rotate: false },
+            ),
+        )
     };
     for creep in [f64::NAN, f64::INFINITY, -1.0, MAX_CREEP + 0.1] {
         assert!(matches!(booklet(&sizes, creep), Err(PrintError::Invalid(_))), "{creep}");
@@ -407,13 +462,23 @@ fn booklet_creep_is_refused_when_it_is_not_a_small_positive_amount() {
 #[test]
 fn posters_tile_with_overlap() {
     // A 200×300 page at 400% = 800×1200 on Letter with 18 pt margins (576×756 tiles), overlap 36.
-    let sheets = layout(&[(200.0, 300.0)], &settings(vec![0], Layout::Poster { scale: 400.0, overlap: 36.0, cut_marks: true })).unwrap();
+    let sheets = layout(
+        &[(200.0, 300.0)],
+        &settings(vec![0], Layout::Poster { sizing: PosterSizing::Scale(400.0), overlap: 36.0, cut_marks: true, auto_rotate: false }),
+    )
+    .unwrap();
     assert_eq!(sheets.len(), 4, "2 × 2 tiles");
     assert_eq!(sheets[0].lines.len(), 8, "cut marks");
     let c0 = sheets[0].placed[0].clip;
     let c1 = sheets[1].placed[0].clip;
     assert!(close(c0[2] - c1[0], 36.0 / 4.0), "neighbouring tiles share the overlap");
-    assert!(layout(&[(200.0, 300.0)], &settings(vec![0], Layout::Poster { scale: 400.0, overlap: 400.0, cut_marks: false })).is_err());
+    assert!(
+        layout(
+            &[(200.0, 300.0)],
+            &settings(vec![0], Layout::Poster { sizing: PosterSizing::Scale(400.0), overlap: 400.0, cut_marks: false, auto_rotate: false })
+        )
+        .is_err()
+    );
 }
 
 /// Issue #1335: a scale so large that the tile counts saturate is refused with the sheet-limit
@@ -422,7 +487,7 @@ fn posters_tile_with_overlap() {
 fn huge_posters_are_refused_at_the_sheet_limit() {
     let refused = Err(PrintError::Invalid("the poster would need more than 1024 sheets".into()));
     for scale in [100_000.0, 1e22, f64::MAX] {
-        let poster = settings(vec![0], Layout::Poster { scale, overlap: 18.0, cut_marks: true });
+        let poster = settings(vec![0], Layout::Poster { sizing: PosterSizing::Scale(scale), overlap: 18.0, cut_marks: true, auto_rotate: false });
         assert_eq!(layout(&[(200.0, 300.0)], &poster), refused, "scale {scale}");
     }
 }
@@ -450,16 +515,16 @@ fn imposed_pdf_has_the_sheets_and_honours_comments_and_forms() {
     // Markups: the printable square and the stamp, not the note without the Print flag.
     let page1 = streams(&printed).into_iter().find(|s| s.contains("(Page 1)")).unwrap();
     assert_eq!(page1.matches(" Do Q").count(), 2, "{page1}");
-    let doc_only = impose(&doc, &Settings { content: Content::Document, ..settings(vec![0], Layout::Size(SizeMode::Fit)) }).unwrap();
+    let doc_only = impose(&doc, &Settings { content: Content::Document, ..settings(vec![0], Layout::size(SizeMode::Fit)) }).unwrap();
     let p = streams(&Document::open(Arc::new(doc_only)).unwrap()).into_iter().find(|s| s.contains("(Page 1)")).unwrap();
     assert_eq!(p.matches(" Do Q").count(), 0);
-    let stamps = impose(&doc, &Settings { content: Content::DocumentAndStamps, ..settings(vec![0], Layout::Size(SizeMode::Fit)) }).unwrap();
+    let stamps = impose(&doc, &Settings { content: Content::DocumentAndStamps, ..settings(vec![0], Layout::size(SizeMode::Fit)) }).unwrap();
     let p = streams(&Document::open(Arc::new(stamps)).unwrap()).into_iter().find(|s| s.contains("(Page 1)")).unwrap();
     assert_eq!(p.matches(" Do Q").count(), 1);
-    let fields = impose(&doc, &Settings { content: Content::FormFieldsOnly, ..settings(vec![1], Layout::Size(SizeMode::Fit)) }).unwrap();
+    let fields = impose(&doc, &Settings { content: Content::FormFieldsOnly, ..settings(vec![1], Layout::size(SizeMode::Fit)) }).unwrap();
     assert!(!streams(&Document::open(Arc::new(fields)).unwrap()).join("").contains("(Page 2)"));
     // The output is a fresh file: the unused source pages are gone.
-    let one = impose(&doc, &settings(vec![1], Layout::Size(SizeMode::Fit))).unwrap();
+    let one = impose(&doc, &settings(vec![1], Layout::size(SizeMode::Fit))).unwrap();
     let s = streams(&Document::open(Arc::new(one)).unwrap()).join("\n");
     assert!(s.contains("(Page 2)") && !s.contains("(Page 1)"));
 }
@@ -648,6 +713,7 @@ fn cut_stack(cols: usize, rows: usize) -> Layout {
         border: false,
         auto_rotate: false,
         custom: false,
+        gap: DEFAULT_GRID_GAP,
     }
 }
 
@@ -701,7 +767,16 @@ fn cutting_and_stacking_recovers_every_selected_page() {
 fn multiple_rejects_hostile_grids_without_panicking() {
     let sizes = [(200.0, 300.0)];
     for (cols, rows) in [(usize::MAX, 2), (2, usize::MAX), (0, 2), (1, 0), (257, 1)] {
-        let mode = Layout::Multiple { cols, rows, per_sheet: 1, order: PageOrder::Horizontal, border: false, auto_rotate: false, custom: false };
+        let mode = Layout::Multiple {
+            cols,
+            rows,
+            per_sheet: 1,
+            order: PageOrder::Horizontal,
+            border: false,
+            auto_rotate: false,
+            custom: false,
+            gap: DEFAULT_GRID_GAP,
+        };
         assert!(matches!(layout(&sizes, &settings(vec![0], mode)), Err(PrintError::Invalid(_))));
     }
     let tiny = Settings { paper: (72.0, 72.0), ..settings(vec![0], cut_stack(16, 16)) };
@@ -817,16 +892,19 @@ fn landscape_sheets_ask_cups_to_turn_the_page() {
     let landscape = |size: (f64, f64)| Sheet { size, ..Sheet::default() };
     let ask = Some(("orientation-requested".to_string(), "4".to_string()));
     // A landscape Size sheet, and a booklet (always landscape sheets), are both turned.
-    let page = layout(&[(300.0, 200.0)], &settings(vec![0], Layout::Size(SizeMode::Fit))).unwrap();
+    let page = layout(&[(300.0, 200.0)], &settings(vec![0], Layout::size(SizeMode::Fit))).unwrap();
     assert_eq!(cups_orientation(&page), ask);
     let booklet = layout(
         &[(200.0, 300.0); 4],
-        &settings(vec![0, 1, 2, 3], Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep: 0.0 }),
+        &settings(
+            vec![0, 1, 2, 3],
+            Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep: 0.0, gutter: 0.0, auto_rotate: false },
+        ),
     )
     .unwrap();
     assert_eq!(cups_orientation(&booklet), ask);
     // Portrait sheets, mixed jobs and nothing at all say nothing.
-    let portrait = layout(&[(200.0, 300.0)], &settings(vec![0], Layout::Size(SizeMode::Fit))).unwrap();
+    let portrait = layout(&[(200.0, 300.0)], &settings(vec![0], Layout::size(SizeMode::Fit))).unwrap();
     assert_eq!(cups_orientation(&portrait), None);
     assert_eq!(cups_orientation(&[landscape((792.0, 612.0)), landscape((612.0, 792.0))]), None, "a mixed job is not turned as a whole");
     assert_eq!(cups_orientation(&[landscape((612.0, 612.0))]), None, "a square sheet has no orientation");
@@ -841,7 +919,7 @@ fn landscape_sheets_ask_cups_to_turn_the_page() {
 /// never given it twice, and not on Windows, whose print ticket sets it.
 #[test]
 fn a_job_that_names_its_orientation_keeps_it() {
-    let landscape = layout(&[(300.0, 200.0)], &settings(vec![0], Layout::Size(SizeMode::Fit))).unwrap();
+    let landscape = layout(&[(300.0, 200.0)], &settings(vec![0], Layout::size(SizeMode::Fit))).unwrap();
     let media = ("media".to_string(), "Letter".to_string());
     let mut options = vec![media.clone()];
     add_cups_orientation(&mut options, &landscape);
@@ -1305,11 +1383,11 @@ fn architectural_sheets_preserve_full_scale() {
     assert_eq!(PAPERS[index].0, "ARCH D (24 x 36 in)");
     assert_eq!(matching_paper((1728.0, 2592.0)), Some(index));
     assert_eq!(matching_paper((f64::NAN, 2592.0)), None);
-    let s = Settings { pages: vec![0], paper: PAPERS[index].1, layout: Layout::Size(SizeMode::Actual), ..Settings::default() };
+    let s = Settings { pages: vec![0], paper: PAPERS[index].1, layout: Layout::size(SizeMode::Actual), ..Settings::default() };
     let sheets = layout(&[(2592.0, 1728.0)], &s).unwrap();
     assert_eq!(sheets[0].size, (2592.0, 1728.0));
     assert_eq!(sheets[0].placed[0].matrix.0, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    let fit = layout(&[(2592.0, 1728.0)], &Settings { layout: Layout::Size(SizeMode::Fit), ..s }).unwrap();
+    let fit = layout(&[(2592.0, 1728.0)], &Settings { layout: Layout::size(SizeMode::Fit), ..s }).unwrap();
     assert!(fit[0].placed[0].matrix.0[0] < 1.0, "Fit adds margins and must not masquerade as full scale");
 }
 
@@ -1433,7 +1511,7 @@ fn us_number_10_envelope_is_offered_and_fed_by_name() {
     assert_eq!(PAPERS[index].0, "US #10 Envelope (4.125 x 9.5 in)");
     assert_eq!(PAPERS[index].1, (297.0, 684.0));
     assert_eq!(cups_media(index), Some("Env10"));
-    let s = Settings { pages: vec![0], paper: PAPERS[index].1, layout: Layout::Size(SizeMode::Actual), ..Settings::default() };
+    let s = Settings { pages: vec![0], paper: PAPERS[index].1, layout: Layout::size(SizeMode::Actual), ..Settings::default() };
     assert_eq!(layout(&[(297.0, 684.0)], &s).unwrap()[0].size, (297.0, 684.0));
 }
 
@@ -1494,7 +1572,7 @@ fn imposed_pages_preserve_large_user_unit_matrices() {
     let mut doc = fixture(1);
     let page = pdfcraft_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"UserUnit".to_vec(), Object::Real(unit))).unwrap();
-    let out = impose(&doc, &Settings { content: Content::Document, ..settings(vec![0], Layout::Size(mode)) }).unwrap();
+    let out = impose(&doc, &Settings { content: Content::Document, ..settings(vec![0], Layout::size(mode)) }).unwrap();
     let printed = Document::open(Arc::new(out)).unwrap();
     let page = &pdfcraft_model::pages(&printed)[0];
     let contents = printed.resolve(page.dict.get(b"Contents").unwrap());
@@ -1541,7 +1619,7 @@ fn imposed_pages_preserve_large_user_unit_matrices() {
 fn a_selected_area_prints_alone_fitted_or_at_actual_size() {
     // Page 1 is 200×300; the area is its 100×50 block whose corner is at (40, 200).
     let area = [40.0, 200.0, 140.0, 250.0];
-    let fit = layout(&[(200.0, 300.0), (200.0, 300.0)], &Settings { area: Some(area), ..settings(vec![0], Layout::Size(SizeMode::Fit)) }).unwrap();
+    let fit = layout(&[(200.0, 300.0), (200.0, 300.0)], &Settings { area: Some(area), ..settings(vec![0], Layout::size(SizeMode::Fit)) }).unwrap();
     assert_eq!(fit.len(), 1);
     let pl = fit[0].placed[0];
     assert_eq!(pl.clip, area, "clipped to the area");
@@ -1552,27 +1630,36 @@ fn a_selected_area_prints_alone_fitted_or_at_actual_size() {
     // The area's own corner lands where a page of its size would: centred on the sheet.
     let (x, y) = (pl.matrix.0[0] * area[0] + pl.matrix.0[4], pl.matrix.0[3] * area[1] + pl.matrix.0[5]);
     assert!(close(x, (792.0 - 100.0 * s) / 2.0) && close(y, (612.0 - 50.0 * s) / 2.0), "{x} {y}");
-    let actual = layout(&[(200.0, 300.0)], &Settings { area: Some(area), ..settings(vec![0], Layout::Size(SizeMode::Actual)) }).unwrap();
+    let actual = layout(&[(200.0, 300.0)], &Settings { area: Some(area), ..settings(vec![0], Layout::size(SizeMode::Actual)) }).unwrap();
     assert_eq!(actual[0].placed[0].matrix.0[0], 1.0, "100%");
     // An area outside the page is cut to it; an empty one, several pages or another layout are refused.
-    let cut = layout(&[(200.0, 300.0)], &Settings { area: Some([150.0, 250.0, 400.0, 900.0]), ..settings(vec![0], Layout::Size(SizeMode::Actual)) })
+    let cut = layout(&[(200.0, 300.0)], &Settings { area: Some([150.0, 250.0, 400.0, 900.0]), ..settings(vec![0], Layout::size(SizeMode::Actual)) })
         .unwrap();
     assert_eq!(cut[0].placed[0].clip, [150.0, 250.0, 200.0, 300.0]);
     for (pages, area, layout_) in [
-        (vec![0], [10.0, 10.0, 10.5, 40.0], Layout::Size(SizeMode::Fit)),
-        (vec![0, 1], area, Layout::Size(SizeMode::Fit)),
-        (vec![0], [10.0, 10.0, 10.0, 40.0], Layout::Size(SizeMode::Fit)),
-        (vec![0], [250.0, 10.0, 400.0, 40.0], Layout::Size(SizeMode::Fit)),
-        (vec![0], [f64::NAN, 0.0, 50.0, 50.0], Layout::Size(SizeMode::Fit)),
-        (vec![0], [f64::NAN; 4], Layout::Size(SizeMode::Fit)),
-        (vec![0], [0.0, 0.0, f64::INFINITY, 50.0], Layout::Size(SizeMode::Fit)),
+        (vec![0], [10.0, 10.0, 10.5, 40.0], Layout::size(SizeMode::Fit)),
+        (vec![0, 1], area, Layout::size(SizeMode::Fit)),
+        (vec![0], [10.0, 10.0, 10.0, 40.0], Layout::size(SizeMode::Fit)),
+        (vec![0], [250.0, 10.0, 400.0, 40.0], Layout::size(SizeMode::Fit)),
+        (vec![0], [f64::NAN, 0.0, 50.0, 50.0], Layout::size(SizeMode::Fit)),
+        (vec![0], [f64::NAN; 4], Layout::size(SizeMode::Fit)),
+        (vec![0], [0.0, 0.0, f64::INFINITY, 50.0], Layout::size(SizeMode::Fit)),
         (
             vec![0],
             area,
-            Layout::Multiple { cols: 2, rows: 1, per_sheet: 2, order: PageOrder::Horizontal, border: false, auto_rotate: true, custom: false },
+            Layout::Multiple {
+                cols: 2,
+                rows: 1,
+                per_sheet: 2,
+                order: PageOrder::Horizontal,
+                border: false,
+                auto_rotate: true,
+                custom: false,
+                gap: DEFAULT_GRID_GAP,
+            },
         ),
-        (vec![0], area, Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep: 0.0 }),
-        (vec![0], area, Layout::Poster { scale: 200.0, overlap: 18.0, cut_marks: true }),
+        (vec![0], area, Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep: 0.0, gutter: 0.0, auto_rotate: false }),
+        (vec![0], area, Layout::Poster { sizing: PosterSizing::Scale(200.0), overlap: 18.0, cut_marks: true, auto_rotate: false }),
         (vec![0], area, Layout::Label { flip: false }),
     ] {
         assert!(matches!(
@@ -1581,10 +1668,10 @@ fn a_selected_area_prints_alone_fitted_or_at_actual_size() {
         ));
     }
     // A page the document doesn't have is refused before the area is looked at.
-    let missing = Settings { area: Some(area), ..settings(vec![5], Layout::Size(SizeMode::Fit)) };
+    let missing = Settings { area: Some(area), ..settings(vec![5], Layout::size(SizeMode::Fit)) };
     assert!(matches!(layout(&[(200.0, 300.0)], &missing), Err(PrintError::NoPages)));
     // The print-ready PDF has one sheet with only that area.
-    let bytes = impose(&fixture(1), &Settings { area: Some(area), ..settings(vec![0], Layout::Size(SizeMode::Actual)) }).unwrap();
+    let bytes = impose(&fixture(1), &Settings { area: Some(area), ..settings(vec![0], Layout::size(SizeMode::Actual)) }).unwrap();
     let out = Document::open(Arc::new(bytes)).unwrap();
     assert_eq!(pdfcraft_model::pages(&out).len(), 1);
 }
@@ -1876,13 +1963,13 @@ fn contents_pieces_join_with_a_space_across_a_trailing_comment() {
     // Without a newline at the end of s1, `% comment` swallows line 1 of s2 (`(HIDDEN) Tj`).
     let commented = build_doc(b"q Q % trailing comment");
     assert!(!text_reads_up(&commented, 0), "commented-out vertical text on piece 2's first line is not counted");
-    let printed = impose(&commented, &settings(vec![0], Layout::Size(SizeMode::Actual))).unwrap();
+    let printed = impose(&commented, &settings(vec![0], Layout::size(SizeMode::Actual))).unwrap();
     assert_eq!(form_strings(printed), [b"SHOWN".to_vec()], "impose does not un-comment piece 2's first line");
 
     // Control: when s1 terminates the comment with a newline, line 1 of s2 is drawn and counted.
     let with_newline = build_doc(b"q Q % trailing comment\n");
     assert!(text_reads_up(&with_newline, 0), "6 vertical vs 5 horizontal chars when line 1 is not commented out");
-    let printed_ctrl = impose(&with_newline, &settings(vec![0], Layout::Size(SizeMode::Actual))).unwrap();
+    let printed_ctrl = impose(&with_newline, &settings(vec![0], Layout::size(SizeMode::Actual))).unwrap();
     assert_eq!(form_strings(printed_ctrl), [b"HIDDEN".to_vec(), b"SHOWN".to_vec()]);
 }
 
@@ -2049,4 +2136,205 @@ fn texts_read_up_answers_many_pages_from_one_walk() {
     assert_eq!(up.len(), all.len());
     assert!(up.iter().all(|u| !u), "upright text, and no page 3000");
     assert_eq!(up[1], text_reads_up(&doc, 1));
+}
+
+fn placed_scale(pl: &Placement) -> f64 {
+    let [a, b, c, d, ..] = pl.matrix.0;
+    let s = a.hypot(b);
+    assert!((s - c.hypot(d)).abs() < 1e-9 && (a * c + b * d).abs() < 1e-9, "aspect ratio preserved: {:?}", pl.matrix.0);
+    s
+}
+
+fn is_rotated_90(pl: &Placement) -> bool {
+    pl.matrix.0[0].abs() < 1e-9 && pl.matrix.0[1].abs() > 1e-9
+}
+
+#[test]
+fn standard_and_multiple_auto_rotate_per_page_and_respect_opt_out() {
+    let mixed = [(200.0, 300.0), (300.0, 200.0)];
+    for orientation in [Orientation::Portrait, Orientation::Landscape] {
+        let on = layout(&mixed, &Settings { orientation, ..settings(vec![0, 1], Layout::Size { mode: SizeMode::Fit, auto_rotate: true }) }).unwrap();
+        let off =
+            layout(&mixed, &Settings { orientation, ..settings(vec![0, 1], Layout::Size { mode: SizeMode::Fit, auto_rotate: false }) }).unwrap();
+        let mismatched = usize::from(orientation == Orientation::Portrait);
+        let matched = 1 - mismatched;
+        assert!(is_rotated_90(&on[mismatched].placed[0]), "{orientation:?}: mismatched page rotates");
+        assert!(!is_rotated_90(&on[matched].placed[0]), "{orientation:?}: matched page stays upright");
+        assert!(placed_scale(&on[mismatched].placed[0]) > placed_scale(&off[mismatched].placed[0]), "rotation fills more of the sheet");
+        assert!(off.iter().all(|s| !is_rotated_90(&s.placed[0])), "opt-out rotates no page");
+    }
+
+    // Multiple pages per sheet: fixed portrait 2x2 grid has portrait cells; only the landscape page rotates when enabled.
+    let multi = |auto_rotate| Layout::Multiple {
+        cols: 2,
+        rows: 2,
+        per_sheet: 4,
+        order: PageOrder::Horizontal,
+        border: false,
+        auto_rotate,
+        custom: true,
+        gap: DEFAULT_GRID_GAP,
+    };
+    let on = layout(&mixed, &Settings { orientation: Orientation::Portrait, ..settings(vec![0, 1], multi(true)) }).unwrap();
+    let off = layout(&mixed, &Settings { orientation: Orientation::Portrait, ..settings(vec![0, 1], multi(false)) }).unwrap();
+    assert!(!is_rotated_90(&on[0].placed[0]));
+    assert!(is_rotated_90(&on[0].placed[1]));
+    assert!(placed_scale(&on[0].placed[1]) > placed_scale(&off[0].placed[1]));
+    assert!(off[0].placed.iter().all(|pl| !is_rotated_90(pl)));
+}
+
+#[test]
+fn multiple_cell_spacing_separates_placed_boxes_and_rejects_degenerate_gaps() {
+    let sizes = [(200.0, 300.0); 4];
+    let grid =
+        |gap| Layout::Multiple { cols: 2, rows: 2, per_sheet: 4, order: PageOrder::Horizontal, border: true, auto_rotate: false, custom: true, gap };
+    let tight = layout(&sizes, &Settings { orientation: Orientation::Portrait, ..settings(vec![0, 1, 2, 3], grid(0.0)) }).unwrap();
+    let spaced = layout(&sizes, &Settings { orientation: Orientation::Portrait, ..settings(vec![0, 1, 2, 3], grid(36.0)) }).unwrap();
+    let horiz_gap = |s: &Sheet| s.borders[1][0] - s.borders[0][2];
+    let vert_gap = |s: &Sheet| s.borders[0][1] - s.borders[2][3];
+    assert!(horiz_gap(&spaced[0]) > horiz_gap(&tight[0]) + 20.0, "larger gap widens horizontal spacing");
+    assert!(vert_gap(&spaced[0]) > vert_gap(&tight[0]) + 20.0, "larger gap widens vertical spacing");
+    for b in &spaced[0].borders {
+        assert!(
+            b[0] >= MARGIN - 1e-6 && b[1] >= MARGIN - 1e-6 && b[2] <= spaced[0].size.0 - MARGIN + 1e-6 && b[3] <= spaced[0].size.1 - MARGIN + 1e-6
+        );
+    }
+
+    for bad_gap in [-1.0, f64::NAN, f64::INFINITY, MAX_GRID_GAP + 1.0] {
+        assert!(matches!(layout(&sizes, &settings(vec![0, 1, 2, 3], grid(bad_gap))), Err(PrintError::Invalid(_))), "{bad_gap}");
+    }
+    // Dense grid + large gap cannot produce degenerate sub-point cells.
+    let cramped = Layout::Multiple {
+        cols: 10,
+        rows: 10,
+        per_sheet: 100,
+        order: PageOrder::Horizontal,
+        border: false,
+        auto_rotate: false,
+        custom: true,
+        gap: 80.0,
+    };
+    assert!(matches!(layout(&sizes, &settings(vec![0], cramped)), Err(PrintError::Invalid(_))));
+}
+
+#[test]
+fn poster_sheet_grids_preserve_aspect_share_overview_geometry_and_rotate_whole_poster() {
+    let page = [(400.0, 200.0)];
+    for (cols, rows) in [(2, 2), (3, 3), (4, 4), (2, 1)] {
+        let poster = Layout::poster_grid(cols, rows, 18.0, true, false).unwrap();
+        let sheets = layout(&page, &settings(vec![0], poster)).unwrap();
+        assert_eq!(sheets.len(), cols * rows);
+        let first_tile = sheets[0].poster.expect("poster tile metadata");
+        for (i, sheet) in sheets.iter().enumerate() {
+            let tile = sheet.poster.expect("every poster sheet carries overview geometry");
+            assert_eq!((tile.col, tile.row, tile.cols, tile.rows), (i % cols, i / cols, cols, rows));
+            assert_eq!(tile.mosaic_size, first_tile.mosaic_size);
+            assert_eq!(tile.content_rect, first_tile.content_rect);
+            assert_eq!(tile.rotated, first_tile.rotated);
+            for pl in &sheet.placed {
+                let _ = placed_scale(pl);
+                assert!(pl.clip[0] >= -1e-6 && pl.clip[1] >= -1e-6 && pl.clip[2] <= page[0].0 + 1e-6 && pl.clip[3] <= page[0].1 + 1e-6);
+            }
+        }
+    }
+
+    // Whole-poster auto-rotation: landscape page in a tall 1x3 portrait grid rotates the entire poster together.
+    let tall_on = Layout::poster_grid(1, 3, 12.0, true, true).unwrap();
+    let tall_off = Layout::poster_grid(1, 3, 12.0, true, false).unwrap();
+    let on = layout(&page, &Settings { orientation: Orientation::Portrait, ..settings(vec![0], tall_on) }).unwrap();
+    let off = layout(&page, &Settings { orientation: Orientation::Portrait, ..settings(vec![0], tall_off) }).unwrap();
+    assert!(on.iter().all(|s| s.poster.is_some_and(|t| t.rotated)), "whole poster rotates uniformly");
+    assert!(off.iter().all(|s| s.poster.is_some_and(|t| !t.rotated)), "opt-out keeps poster unrotated");
+    let scale_on = placed_scale(on.iter().flat_map(|s| &s.placed).next().expect("rotated poster has placed tiles"));
+    let scale_off = placed_scale(off.iter().flat_map(|s| &s.placed).next().expect("unrotated poster has placed tiles"));
+    assert!(scale_on > scale_off, "whole-poster rotation fills more of the tall grid");
+    assert!(on.iter().flat_map(|s| &s.placed).all(|pl| is_rotated_90(pl) && close(placed_scale(pl), scale_on)));
+
+    // Limits: invalid grids and multi-page totals past 1024 sheets are refused.
+    assert!(Layout::poster_grid(0, 2, 0.0, true, false).is_none());
+    assert!(Layout::poster_grid(33, 33, 0.0, true, false).is_none());
+    let many_pages = vec![(200.0, 300.0); 70];
+    let grid_4x4 = Layout::poster_grid(4, 4, 0.0, false, false).unwrap();
+    assert!(matches!(layout(&many_pages, &settings((0..70).collect(), grid_4x4)), Err(PrintError::Invalid(_))));
+}
+
+#[test]
+fn booklet_center_gutter_and_auto_rotate_preserve_imposition_without_clipping() {
+    let mixed = [(200.0, 300.0), (300.0, 200.0), (200.0, 300.0), (300.0, 200.0)];
+    let mk = |gutter, auto_rotate, creep| Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep, gutter, auto_rotate };
+    let plain = layout(&mixed, &settings(vec![0, 1, 2, 3], mk(0.0, false, 0.0))).unwrap();
+    let spaced = layout(&mixed, &settings(vec![0, 1, 2, 3], mk(24.0, false, 0.0))).unwrap();
+    let rotated = layout(&mixed, &settings(vec![0, 1, 2, 3], mk(24.0, true, 0.0))).unwrap();
+
+    assert_eq!(sheet_pages(&plain), sheet_pages(&spaced), "gutter preserves imposition order");
+    assert_eq!(sheet_pages(&plain), sheet_pages(&rotated), "auto-rotate preserves imposition order");
+
+    for (a, b) in plain.iter().zip(&spaced) {
+        let gap_of = |s: &Sheet| {
+            let left_box = s.placed[0].matrix.bbox(s.placed[0].clip);
+            let right_box = s.placed[1].matrix.bbox(s.placed[1].clip);
+            right_box[0] - left_box[2]
+        };
+        assert!(gap_of(b) >= 24.0 - 1e-6 && gap_of(b) > gap_of(a), "centre gutter opens space between halves");
+        for pl in &b.placed {
+            let (dw, dh) = mixed[pl.page];
+            assert_eq!(pl.clip, [0.0, 0.0, dw, dh], "gutter never clips pages");
+        }
+    }
+
+    // Landscape pages (indices 1 and 3) rotate inside portrait booklet halves only when auto_rotate is on.
+    for (sheet_rot, sheet_plain) in rotated.iter().zip(&spaced) {
+        for (pl_rot, pl_plain) in sheet_rot.placed.iter().zip(&sheet_plain.placed) {
+            let landscape = mixed[pl_rot.page].0 > mixed[pl_rot.page].1;
+            assert_eq!(is_rotated_90(pl_rot), landscape);
+            if landscape {
+                assert!(placed_scale(pl_rot) > placed_scale(pl_plain));
+            }
+        }
+    }
+
+    // Auto-rotate combined with creep keeps rotated pages on their own side of the fold.
+    let eight = vec![(300.0, 200.0); 8];
+    let crept = layout(&eight, &settings((0..8).collect(), mk(0.0, true, 4.0))).unwrap();
+    let fold = crept[0].size.0 / 2.0;
+    for sheet in &crept {
+        let left_box = sheet.placed[0].matrix.bbox(sheet.placed[0].clip);
+        let right_box = sheet.placed[1].matrix.bbox(sheet.placed[1].clip);
+        assert!(left_box[2] <= fold + 1e-6 && right_box[0] >= fold - 1e-6, "rotated creep stays at the fold");
+    }
+
+    let crept_with_gutter = layout(&eight, &settings((0..8).collect(), mk(24.0, true, 4.0))).unwrap();
+    for sheet in &crept_with_gutter {
+        let left_box = sheet.placed[0].matrix.bbox(sheet.placed[0].clip);
+        let right_box = sheet.placed[1].matrix.bbox(sheet.placed[1].clip);
+        assert!(right_box[0] - left_box[2] >= 24.0 - 1e-6, "creep keeps the requested gutter open");
+        assert!(sheet.placed.iter().all(|p| p.clip == [0.0, 0.0, 300.0, 200.0]), "reserving the gutter does not cut into the content");
+    }
+
+    for bad_gutter in [-1.0, f64::NAN, MAX_BOOKLET_GUTTER + 1.0] {
+        assert!(matches!(layout(&mixed, &settings(vec![0, 1, 2, 3], mk(bad_gutter, false, 0.0))), Err(PrintError::Invalid(_))));
+    }
+    let tiny = Settings { paper: (72.0, 72.0), ..settings(vec![0, 1, 2, 3], mk(40.0, false, 0.0)) };
+    assert!(matches!(layout(&mixed, &tiny), Err(PrintError::Invalid(_))));
+}
+
+#[test]
+fn id_card_stays_vertical_even_when_orientation_is_landscape() {
+    let a4 = PAPERS.iter().find(|(n, _)| *n == "A4").unwrap().1;
+    let pt = 72.0 / 25.4;
+    let card = (85.6 * pt, 54.0 * pt);
+    for enlarged in [false, true] {
+        let s = Settings {
+            pages: vec![0, 1],
+            paper: a4,
+            orientation: Orientation::Landscape,
+            layout: Layout::IdCard { enlarged, swap_faces: false },
+            ..Settings::default()
+        };
+        let sheets = layout(&[card, card], &s).unwrap();
+        assert_eq!(sheets.len(), 1);
+        assert!(sheets[0].size.0 < sheets[0].size.1, "ID card sheet remains portrait on A4");
+        assert!(close(sheets[0].size.0, a4.0) && close(sheets[0].size.1, a4.1));
+        assert!(sheets[0].placed[0].matrix.0[5] > sheets[0].placed[1].matrix.0[5], "front stays above back");
+    }
 }

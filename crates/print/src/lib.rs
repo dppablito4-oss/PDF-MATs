@@ -39,13 +39,15 @@ pub use error::{PrintError, WORDINGS, Words, in_english};
 use imposition::{PAGES_LISTED, appearance, appearance_matrix, decoded_contents, page_form, prints};
 pub use imposition::{impose, keep_printed, sheet_pages};
 pub use settings::{
-    Binding, BookletSubset, Content, Crop, LABEL_PAPER, Layout, MAX_GRID, Orientation, PAPERS, PageOrder, Raster, Settings, SizeMode, booklet_duplex,
-    booklet_job_duplex, cups_media, custom_media, driver_needs_grayscale, media_option, paper_media, paper_media_option,
+    Binding, BookletSubset, Content, Crop, DEFAULT_GRID_GAP, LABEL_PAPER, Layout, MAX_BOOKLET_GUTTER, MAX_GRID, MAX_GRID_GAP, MAX_POSTER_AXIS,
+    MAX_POSTER_SHEETS, Orientation, PAPERS, PageOrder, PosterSizing, Raster, Settings, SizeMode, booklet_duplex, booklet_job_duplex, cups_media,
+    custom_media, driver_needs_grayscale, media_option, paper_media, paper_media_option,
 };
 #[cfg(test)]
 use sheets::text_direction;
 pub use sheets::{
-    LABEL_MARGIN, MARGIN, MAX_CREEP, Placement, Sheet, add_cups_orientation, cups_orientation, layout, matching_paper, text_reads_up, texts_read_up,
+    LABEL_MARGIN, MARGIN, MAX_CREEP, Placement, PosterTile, Sheet, add_cups_orientation, cups_orientation, layout, matching_paper, text_reads_up,
+    texts_read_up,
 };
 pub use spool::{open_printer_preferences, printer_default_paper, printer_paper_info, printer_papers, show_printer_properties};
 

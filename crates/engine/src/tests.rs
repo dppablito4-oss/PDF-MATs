@@ -2028,7 +2028,7 @@ fn low_resolution_printing_prints_pictures_of_at_most_150_dpi() {
     let mut s = Session::new();
     let low = s.open("low.pdf", None, bytes.clone(), None).unwrap();
     let width = f64::from(s.get(low).unwrap().info.pages[0].width);
-    let actual = print::Settings { pages: vec![0], layout: print::Layout::Size(print::SizeMode::Actual), ..Default::default() };
+    let actual = print::Settings { pages: vec![0], layout: print::Layout::size(print::SizeMode::Actual), ..Default::default() };
     for raster in [None, Some(print::Raster { dpi: 600.0, grayscale: false, colour: None })] {
         let printed = s.print_pdf(low, &print::Settings { raster: raster.clone(), ..actual.clone() }).unwrap();
         let mut s2 = Session::new();
@@ -2111,7 +2111,7 @@ fn low_resolution_printing_prints_only_the_chosen_content() {
         let settings = print::Settings {
             pages: vec![0],
             paper: (100.0, 400.0),
-            layout: print::Layout::Size(print::SizeMode::Actual),
+            layout: print::Layout::size(print::SizeMode::Actual),
             content,
             ..Default::default()
         };
@@ -2153,7 +2153,7 @@ endstream endobj
     let mut s = Session::new();
     let id = s.open("bare.pdf", None, Arc::new(pdf.into_bytes()), None).unwrap();
     let settings =
-        print::Settings { pages: vec![0], paper: (200.0, 200.0), layout: print::Layout::Size(print::SizeMode::Actual), ..Default::default() };
+        print::Settings { pages: vec![0], paper: (200.0, 200.0), layout: print::Layout::size(print::SizeMode::Actual), ..Default::default() };
     let (w, h, rgba) = printed_pixels(s.print_pdf(id, &settings).unwrap());
     assert_eq!((w, h), (200, 200));
     // Dark pixels in the text box (top half) and in the check box (bottom half).
@@ -12504,7 +12504,7 @@ fn printing_as_image_sends_pictures_instead_of_pages() {
     let page_size = (s.get(id).unwrap().info.pages[1].width as f64, s.get(id).unwrap().info.pages[1].height as f64);
     let settings = print::Settings {
         pages: vec![1, 2, 1],
-        layout: print::Layout::Size(print::SizeMode::Actual),
+        layout: print::Layout::size(print::SizeMode::Actual),
         raster: Some(print::Raster { dpi: 100.0, grayscale: false, colour: None }),
         ..Default::default()
     };
@@ -12559,7 +12559,7 @@ fn app_managed_colour_converts_the_printed_pictures() {
     let middle = |colour: Option<print::colour::ManagedColour>| {
         let settings = print::Settings {
             pages: vec![0],
-            layout: print::Layout::Size(print::SizeMode::Actual),
+            layout: print::Layout::size(print::SizeMode::Actual),
             raster: Some(print::Raster { dpi: 72.0, grayscale: false, colour }),
             ..Default::default()
         };

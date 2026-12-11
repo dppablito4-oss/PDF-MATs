@@ -48,7 +48,7 @@ fn widget_fixture(subtype: Option<Object>, matrix: Option<[f64; 6]>) -> (Documen
 }
 
 fn print_settings(content: Content) -> Settings {
-    Settings { pages: vec![0], paper: (100.0, 100.0), layout: Layout::Size(SizeMode::Actual), content, ..Settings::default() }
+    Settings { pages: vec![0], paper: (100.0, 100.0), layout: Layout::size(SizeMode::Actual), content, ..Settings::default() }
 }
 
 fn render(bytes: Vec<u8>) -> RenderedPage {
@@ -1009,8 +1009,8 @@ fn no_rotate_keeps_user_units_and_sheet_scaling() {
     doc.update_dict(annotation, |d| d.set(b"F".to_vec(), Object::Ref(flags))).unwrap();
     let before = saved(&doc);
     for (paper, layout, size, anchor, scale) in [
-        ((200.0, 200.0), Layout::Size(SizeMode::Actual), (200, 200), (100, 80), 2),
-        ((100.0, 100.0), Layout::Size(SizeMode::Custom(50.0)), (100, 100), (50, 40), 1),
+        ((200.0, 200.0), Layout::size(SizeMode::Actual), (200, 200), (100, 80), 2),
+        ((100.0, 100.0), Layout::size(SizeMode::Custom(50.0)), (100, 100), (50, 40), 1),
     ] {
         let settings = Settings { paper, layout, ..print_settings(Content::Document) };
         let printed = render_page_at_size(impose(&doc, &settings).unwrap(), 0, size);

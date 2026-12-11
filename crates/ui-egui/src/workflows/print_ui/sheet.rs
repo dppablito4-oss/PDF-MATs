@@ -39,31 +39,37 @@ pub(super) struct SheetInput<'a> {
     pub paper_px: Option<[u32; 2]>,
 }
 
+/// Output of [`build`]: the rendered sheet preview, its pager, and the texture for the poster's
+/// source page (when `shown.poster` is set) so the poster overview reuses the same texture.
+pub(super) struct BuiltSheet {
+    pub sheet: PrintSheet,
+    pub pager: Option<PanePager>,
+    pub poster_texture: Option<egui::TextureId>,
+}
+
 /// The preview for the sheet `d.sheet` of `sheets`, and the pager under it.
 ///
 /// `settings` is what the draft says to print; its error, or the creep being too much, replaces the sheet with a
 /// message. Pages on the shown sheet are asked for first, the neighbours' after.
-pub(super) fn build(
-    input: SheetInput<'_>,
-    thumbs: &Thumbnails<PrintPage>,
-    source: &dyn ThumbSource<PrintPage>,
-    ctx: &egui::Context,
-) -> (PrintSheet, Option<PanePager>) {
+pub(super) fn build(input: SheetInput<'_>, thumbs: &Thumbnails<PrintPage>, source: &dyn ThumbSource<PrintPage>, ctx: &egui::Context) -> BuiltSheet {
     let SheetInput { d, settings, sheets, too_much_creep, layout_error, .. } = input;
     let count = sheets.len();
     let pager = PanePager { shown: d.sheet + 1, count, shown_label: None, back: d.sheet > 0, next: d.sheet + 1 < count, unit: PagerUnit::Sheet };
     let paper = vec2(d.paper_size().0 as f32, d.paper_size().1 as f32);
-    let sheet = match (settings, sheets.get(d.sheet)) {
-        (Err(e), _) => PrintSheet::message(paper, lbl(tl!(e.as_str())), Label::default()),
-        (Ok(_), None) if too_much_creep => PrintSheet::message(
-            paper,
-            lbl(tl!("The creep moves the innermost sheet's pages too far for this many pages. Reduce Creep.")),
-            Label::default(),
+    let (sheet, poster_texture) = match (settings, sheets.get(d.sheet)) {
+        (Err(e), _) => (PrintSheet::message(paper, lbl(tl!(e.as_str())), Label::default()), None),
+        (Ok(_), None) if too_much_creep => (
+            PrintSheet::message(
+                paper,
+                lbl(tl!("The creep moves the innermost sheet's pages too far for this many pages. Reduce Creep.")),
+                Label::default(),
+            ),
+            None,
         ),
-        (Ok(_), None) => PrintSheet::message(paper, lbl(layout_error.map_or_else(|| tl!("No sheets"), |error| tl!(error))), Label::default()),
+        (Ok(_), None) => (PrintSheet::message(paper, lbl(layout_error.map_or_else(|| tl!("No sheets"), |error| tl!(error))), Label::default()), None),
         (Ok(_), Some(shown)) => shown_sheet(input, shown, thumbs, source, ctx),
     };
-    (sheet, Some(pager))
+    BuiltSheet { sheet, pager: Some(pager), poster_texture }
 }
 
 fn shown_sheet(
@@ -72,7 +78,7 @@ fn shown_sheet(
     thumbs: &Thumbnails<PrintPage>,
     source: &dyn ThumbSource<PrintPage>,
     ctx: &egui::Context,
-) -> PrintSheet {
+) -> (PrintSheet, Option<egui::TextureId>) {
     let SheetInput { d, sizes, labels, paper_px, .. } = input;
     let ppp = ctx.pixels_per_point();
     let on_sheet: Vec<usize> = shown.placed.iter().map(|p| p.page).collect();
@@ -82,7 +88,8 @@ fn shown_sheet(
     let mut states: HashMap<usize, TextureState> = HashMap::new();
     for (page, scale) in rasters {
         let Some(&size) = sizes.get(page) else { continue };
-        let priority = if on_sheet.contains(&page) { Priority::VISIBLE } else { Priority::NEAR };
+        let priority =
+            if on_sheet.contains(&page) || shown.poster.is_some_and(|tile| tile.page == page) { Priority::VISIBLE } else { Priority::NEAR };
         let request = ThumbRequest::for_cell(size.0.max(size.1) as f32 * scale / ppp, ppp);
         let state = thumbs.state(ctx, source, &PrintPage { page, grayscale: d.grayscale }, &request, priority);
         states.entry(page).or_insert(state);
@@ -152,5 +159,6 @@ fn shown_sheet(
             notes.push(lbl(tl!("Drawing scale changes. Use Actual size for full-scale plans.")));
         }
     }
-    PrintSheet::pages(paper, pages, readout).borders(borders).cuts(cuts).notes(notes)
+    let poster_texture = shown.poster.and_then(|tile| states.get(&tile.page).and_then(TextureState::shown).map(|t| t.id));
+    (PrintSheet::pages(paper, pages, readout).borders(borders).cuts(cuts).notes(notes), poster_texture)
 }

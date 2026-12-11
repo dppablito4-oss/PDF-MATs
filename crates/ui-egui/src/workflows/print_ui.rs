@@ -84,6 +84,10 @@ pub(crate) struct RunningPrint {
     pub(crate) printer: String,
     /// `(sent, sheets)`, set by the job as the spooler takes each sheet.
     pub(crate) count: Arc<super::job_count::JobCount>,
+    /// True when the job requested automatic two-sided printing (e.g. Booklet both sides) on a
+    /// printer whose driver reported it does not accept app duplex settings, so the driver's own
+    /// setting applied instead.
+    pub(crate) duplex_driver_fallback: bool,
 }
 
 /// The Print dialog's work in the background: the printer list, the per-printer reads and the
@@ -447,7 +451,7 @@ impl PdfCraftApp {
             let Some(at) = self.print_tasks.running.iter().position(|r| r.ticket == done.key) else { continue };
             let finished = self.print_tasks.running.remove(at);
             ended = true;
-            self.report_print_job(&finished.printer, done.result);
+            self.report_print_job(&finished.printer, done.result, finished.duplex_driver_fallback);
         }
         match self.print_tasks.running.first() {
             Some(oldest) => {
@@ -515,8 +519,22 @@ impl PdfCraftApp {
     }
 
     /// Report the outcome of a finished print job to the user.
-    fn report_print_job(&mut self, printer: &str, result: Result<String, String>) {
+    fn report_print_job(&mut self, printer: &str, result: Result<String, String>, duplex_driver_fallback: bool) {
         match result {
+            Ok(msg) if duplex_driver_fallback => {
+                let notice = if msg.is_empty() {
+                    crate::i18n::fmt(
+                        tl!("Sent to {printer} (this printer's driver controls two-sided printing; verify duplex in Properties…)"),
+                        &[("printer", printer)],
+                    )
+                } else {
+                    crate::i18n::fmt(
+                        tl!("Sent to {printer}: {msg} (this printer's driver controls two-sided printing; verify duplex in Properties…)"),
+                        &[("printer", printer), ("msg", &msg)],
+                    )
+                };
+                self.notify(notice);
+            }
             Ok(msg) if msg.is_empty() => self.notify(crate::i18n::fmt(tl!("Sent to {printer}"), &[("printer", printer)])),
             Ok(msg) => self.notify(crate::i18n::fmt(tl!("Sent to {printer}: {msg}"), &[("printer", printer), ("msg", &msg)])),
             Err(e) => self.notify_error(e),
@@ -610,7 +628,10 @@ impl PdfCraftApp {
             })
             .unwrap_or_else(|_| Err("the print job stopped unexpectedly".into()))
         });
-        self.print_tasks.running.push(RunningPrint { ticket, printer: printer.clone(), count });
+        let duplex_driver_fallback = self.print_draft.printer_two_sided() == Some(false)
+            && ((self.print_draft.handling == Handling::Booklet && self.print_draft.booklet_subset == BookletSubset::BothSides)
+                || matches!(self.print_draft.duplex, Some(spool::Duplex::LongEdge | spool::Duplex::ShortEdge)));
+        self.print_tasks.running.push(RunningPrint { ticket, printer: printer.clone(), count, duplex_driver_fallback });
         self.show_print_progress(&printer, None);
         Ok(PrintStart::Sent)
     }
@@ -619,7 +640,7 @@ impl PdfCraftApp {
     #[cfg(target_arch = "wasm32")]
     fn send_to_printer(&mut self, printer: String, bytes: Vec<u8>, job: spool::Job) -> Result<PrintStart, String> {
         let msg = spool::submit(&bytes, &job).map_err(|e| e.to_string())?;
-        self.report_print_job(&printer, Ok(msg));
+        self.report_print_job(&printer, Ok(msg), false);
         Ok(PrintStart::Sent)
     }
 
@@ -803,6 +824,17 @@ pub(crate) fn preview_rasters(
             }
         }
     }
+    // An outer tile can be blank even when the poster has content on other sheets.
+    if let Some(tile) = sheets[i].poster
+        && !out.iter().any(|(page, _, _)| *page == tile.page)
+        && let Some(&(pw, ph)) = sizes.get(tile.page)
+    {
+        let scale = (180.0 * ppp).min(side).min(1024.0) / pw.max(ph) as f32;
+        let cost = (pw * f64::from(scale)).ceil() * (ph * f64::from(scale)).ceil() * 4.0;
+        if out.len() < 48 && bytes + cost <= PREVIEW_BYTES {
+            out.insert(0, (tile.page, scale, cost));
+        }
+    }
     out.into_iter().map(|(page, scale, _)| (page, scale)).collect()
 }
 
@@ -812,6 +844,16 @@ mod tests {
 
     /// A paper box as the dialog might draw it.
     const PANE: Option<egui::Vec2> = Some(egui::vec2(296.0, 356.0));
+
+    #[test]
+    fn poster_overview_requests_the_source_on_a_blank_tile() {
+        let sizes = [(500.0, 100.0)];
+        let d = PrintDraft { handling: Handling::Poster, poster_grid: true, poster_cols: 1, poster_rows: 5, ..Default::default() };
+        let sheets = print::layout(&sizes, &d.settings(sizes.len(), &[]).unwrap()).unwrap();
+        assert!(sheets[..2].iter().all(|sheet| sheet.placed.is_empty()));
+        let raster = preview_rasters(&d, &sizes, &[], 1.0, 8192.0, PANE);
+        assert!(raster.iter().any(|&(page, scale)| page == 0 && scale > 0.0));
+    }
 
     #[test]
     fn current_page_preview_uses_positions_and_selection_guards() {
@@ -958,7 +1000,7 @@ mod tests {
         };
 
         let count = Arc::new(crate::JobCount::default());
-        app.print_tasks.running.push(RunningPrint { ticket: 0, printer: "Office".into(), count: count.clone() });
+        app.print_tasks.running.push(RunningPrint { ticket: 0, printer: "Office".into(), count: count.clone(), duplex_driver_fallback: false });
         app.show_print_progress("Office", None);
         let (started, cancellable) = card(&mut app).expect("a card shows while the job runs");
         assert!(!cancellable);
@@ -984,7 +1026,12 @@ mod tests {
         assert!(posted.last().is_some_and(|m| m.contains("Office")), "it names the printer: {posted:?}");
 
         // A job the spooler refuses ends its card too, and says why.
-        app.print_tasks.running.push(RunningPrint { ticket: 1, printer: "Office".into(), count: Arc::new(crate::JobCount::default()) });
+        app.print_tasks.running.push(RunningPrint {
+            ticket: 1,
+            printer: "Office".into(),
+            count: Arc::new(crate::JobCount::default()),
+            duplex_driver_fallback: false,
+        });
         app.print_tasks.jobs.submit(1, Priority::VISIBLE, |_| Err("the spooler refused the job".into()));
         jobs.run_all();
         app.poll_print();

@@ -63,7 +63,7 @@ fn render(bytes: Vec<u8>) -> RenderedPage {
 }
 
 fn print(doc: &Document) -> Result<Vec<u8>, PrintError> {
-    impose(doc, &Settings { pages: vec![0], paper: (100.0, 100.0), layout: Layout::Size(SizeMode::Actual), ..Settings::default() })
+    impose(doc, &Settings { pages: vec![0], paper: (100.0, 100.0), layout: Layout::size(SizeMode::Actual), ..Settings::default() })
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn malformed_membership_on_annotations_that_do_not_draw_does_not_block_printing(
                 &Settings {
                     pages: vec![0],
                     paper: (100.0, 100.0),
-                    layout: Layout::Size(SizeMode::Actual),
+                    layout: Layout::size(SizeMode::Actual),
                     content: Content::Document,
                     ..Settings::default()
                 },

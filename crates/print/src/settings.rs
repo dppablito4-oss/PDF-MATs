@@ -72,9 +72,32 @@ pub enum Binding {
     Right,
 }
 
+/// How a poster decides its scale and sheet grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PosterSizing {
+    /// Enlarge or reduce each page by this percentage (must be finite and > 0).
+    Scale(f64),
+    /// Fit each page proportionally across a `cols × rows` grid of sheets.
+    Grid { cols: usize, rows: usize },
+}
+
+/// Default spacing between cells in [`Layout::Multiple`], in points.
+pub const DEFAULT_GRID_GAP: f64 = 6.0;
+/// Maximum spacing between cells in [`Layout::Multiple`], in points (2 inches).
+pub const MAX_GRID_GAP: f64 = 144.0;
+/// Maximum centre gutter between facing pages in [`Layout::Booklet`], in points (2 inches).
+pub const MAX_BOOKLET_GUTTER: f64 = 144.0;
+/// Maximum number of output sheets allowed for a poster job.
+pub const MAX_POSTER_SHEETS: usize = 1024;
+/// Maximum columns or rows offered per axis in a poster grid control (`cols × rows <= MAX_POSTER_SHEETS`).
+pub const MAX_POSTER_AXIS: usize = 32;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Layout {
-    Size(SizeMode),
+    Size {
+        mode: SizeMode,
+        auto_rotate: bool,
+    },
     Multiple {
         cols: usize,
         rows: usize,
@@ -89,26 +112,34 @@ pub enum Layout {
         /// prints portrait. A predefined count (`false`, [`Layout::multiple`]) is a grid on a
         /// portrait sheet that turns to landscape when that suits it.
         custom: bool,
+        /// Spacing between adjacent cells, in points (`0.0..=MAX_GRID_GAP`).
+        gap: f64,
     },
     /// `creep` (points, per sheet) moves sheet k's pages toward the fold by `k × creep`, sheet 0
     /// being the outermost, so the margins match once the nested sheets are folded and trimmed.
+    /// `gutter` (points) adds centre spacing between the two halves without clipping or changing
+    /// imposition order.
     Booklet {
         subset: BookletSubset,
         binding: Binding,
         creep: f64,
+        gutter: f64,
+        auto_rotate: bool,
     },
-    /// Tile scale (percent), overlap (points), cut marks.
+    /// Poster tiled across multiple sheets: by percentage scale or sheet grid, with overlap
+    /// (points), optional cut marks, and whole-poster auto-rotation.
     Poster {
-        scale: f64,
+        sizing: PosterSizing,
         overlap: f64,
         cut_marks: bool,
+        auto_rotate: bool,
     },
     /// Shipping label: each page cut to its [`Settings::crops`] box, turned so its text reads
     /// upright on the sheet and fitted with [`LABEL_MARGIN`]; `flip` turns it a further 180°.
     Label {
         flip: bool,
     },
-    /// Two consecutive card faces on each sheet, front above back.
+    /// Two consecutive card faces on each sheet, front above back (always portrait).
     IdCard {
         enlarged: bool,
         swap_faces: bool,
@@ -124,11 +155,16 @@ pub enum Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout::Size(SizeMode::Fit)
+        Layout::size(SizeMode::Fit)
     }
 }
 
 impl Layout {
+    /// One page per sheet with `mode` and per-page auto-rotation disabled.
+    pub fn size(mode: SizeMode) -> Layout {
+        Layout::Size { mode, auto_rotate: false }
+    }
+
     /// Acrobat's pages-per-sheet choices as a grid (columns × rows on a portrait sheet).
     pub fn multiple(per_sheet: usize) -> Layout {
         let (cols, rows) = match per_sheet {
@@ -142,7 +178,16 @@ impl Layout {
                 (c, n.div_ceil(c).max(1))
             }
         };
-        Layout::Multiple { cols, rows, per_sheet: per_sheet.max(1), order: PageOrder::Horizontal, border: false, auto_rotate: true, custom: false }
+        Layout::Multiple {
+            cols,
+            rows,
+            per_sheet: per_sheet.max(1),
+            order: PageOrder::Horizontal,
+            border: false,
+            auto_rotate: true,
+            custom: false,
+            gap: DEFAULT_GRID_GAP,
+        }
     }
 
     /// A custom grid of `cols` across by `rows` down, each 1 to [`MAX_GRID`]; every cell holds a
@@ -153,7 +198,25 @@ impl Layout {
         }
         // At most 99 × 99, so this cannot overflow.
         let per_sheet = cols.checked_mul(rows)?;
-        Some(Layout::Multiple { cols, rows, per_sheet, order: PageOrder::Horizontal, border: false, auto_rotate: true, custom: true })
+        Some(Layout::Multiple {
+            cols,
+            rows,
+            per_sheet,
+            order: PageOrder::Horizontal,
+            border: false,
+            auto_rotate: true,
+            custom: true,
+            gap: DEFAULT_GRID_GAP,
+        })
+    }
+
+    /// A poster grid of `cols` across by `rows` down sheets, bounded by [`MAX_GRID`] per axis and
+    /// [`MAX_POSTER_SHEETS`] total sheets.
+    pub fn poster_grid(cols: usize, rows: usize, overlap: f64, cut_marks: bool, auto_rotate: bool) -> Option<Layout> {
+        if !(1..=MAX_GRID).contains(&cols) || !(1..=MAX_GRID).contains(&rows) || cols.checked_mul(rows).is_none_or(|n| n > MAX_POSTER_SHEETS) {
+            return None;
+        }
+        Some(Layout::Poster { sizing: PosterSizing::Grid { cols, rows }, overlap, cut_marks, auto_rotate })
     }
 }
 
