@@ -688,7 +688,15 @@ mod tests {
         let pages = pdfcraft_model::pages(&cos);
         let first = pages[0].obj;
         let last = pages[1].obj;
-        cos.update_dict(first, |d| d.set(b"Unrelated".to_vec(), Object::Array(vec![Object::Int(42); 4096]))).unwrap();
+        // A repeated integer array compresses into a few bytes in an object stream.
+        // Give page one a real, distinct content stream that survives compression.
+        let mut body = String::new();
+        for i in 0..2048 {
+            use std::fmt::Write as _;
+            writeln!(body, "{} {} 1 1 re f", i % 512, i / 512).unwrap();
+        }
+        let drawing = cos.add(Object::Stream(pdfcraft_cos::Stream::flate(pdfcraft_cos::Dict::new(), body.as_bytes())));
+        cos.update_dict(first, |d| d.set(b"Contents".to_vec(), Object::Ref(drawing))).unwrap();
         cos.update_dict(last, |d| {
             d.set(b"Rotate".to_vec(), 90);
             d.set(b"CropBox".to_vec(), Object::Array(vec![Object::Int(10), Object::Int(10), Object::Int(500), Object::Int(700)]));
@@ -698,7 +706,9 @@ mod tests {
         let preview = uncropped_page(original.clone(), 1, [0.0, 0.0, 612.0, 792.0], &mut Default::default()).unwrap();
         assert!(preview.len() < original.len() / 2);
         let one = Document::open(preview).unwrap();
-        let page = one.get(pdfcraft_model::pages(&one)[0].obj);
+        let retained = pdfcraft_model::pages(&one);
+        assert_eq!(retained.len(), 1);
+        let page = one.get(retained[0].obj);
         let dict = page.as_dict().unwrap();
         assert_eq!(dict.int(b"Rotate"), Some(0));
         assert_eq!(dict.get(b"CropBox").unwrap().as_array().unwrap()[2].as_f64(), Some(612.0));

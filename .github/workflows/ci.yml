@@ -13,13 +13,21 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
+  CRAFT_FONTS_DIR: ${{ github.workspace }}/target/craft-fonts
+  CRAFT_FONTS_REQUIRED: "1"
 
 jobs:
   check-and-test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+      - name: Embed pinned UI fonts
+        uses: actions/checkout@v6
+        with:
+          repository: storytold/craft-fonts
+          ref: 24784f1552471dad877558495d2f3acfc50430c5
+          path: target/craft-fonts
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -60,6 +68,9 @@ jobs:
           echo "CRAFT_I18N_DIR=$PWD/target/craft-i18n" >> "$GITHUB_ENV"
           echo "CRAFT_I18N_REQUIRED=1" >> "$GITHUB_ENV"
 
+      - name: Check compact MCP discovery over stdio
+        run: cargo test --locked -p pdfcraft-cli --test it mcp_compact
+
       - name: Test UI and document engine
         run: cargo test --locked -p pdfcraft-ui-egui -p pdfcraft-engine -p pdfcraft-organize
 
@@ -80,7 +91,12 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: storytold/craft-fonts
+          ref: 24784f1552471dad877558495d2f3acfc50430c5
+          path: target/craft-fonts
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build desktop with pinned translations
