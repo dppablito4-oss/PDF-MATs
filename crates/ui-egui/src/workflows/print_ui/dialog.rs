@@ -282,8 +282,8 @@ impl PdfCraftApp {
         let settings_result = d.settings(sizes.len(), &labels);
         let laid = settings_result.as_ref().ok().map(|s| print::layout(&sizes, s));
         // Creep within its field's range can still be too much for a thick booklet.
-        let too_much_creep = d.handling == Handling::Booklet && d.creep > 0.0 && matches!(laid, Some(Err(_)));
         let layout_error = laid.as_ref().and_then(|result| result.as_ref().err()).map(ToString::to_string);
+        let too_much_creep = d.handling == Handling::Booklet && d.creep > 0.0 && layout_error.as_deref() == Some("invalid booklet creep");
         let sheets = laid.and_then(Result::ok).unwrap_or_default();
         d.sheet = d.sheet.min(sheets.len().saturating_sub(1));
 

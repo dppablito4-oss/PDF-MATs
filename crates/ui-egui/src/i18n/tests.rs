@@ -702,3 +702,21 @@ fn date_languages_are_the_interface_languages() {
 fn properties_stale_notice_is_in_translation_scan() {
     assert!(ui_literals().contains("The document changed. Reopen Document Properties to edit the current version."));
 }
+
+#[test]
+fn spanish_print_fallback_covers_compact_dialog_strings() {
+    for key in [
+        "Poster layout",
+        "Tile scale (%)",
+        "2 × 2 sheets",
+        "Auto-rotate poster",
+        "Cell spacing",
+        "Centre gutter",
+        "Flip 180°",
+        "ID card (DNI) always prints in portrait orientation.",
+        "Booklet sheets always print in landscape orientation.",
+        "Two-sided printing applies only when printing to a printer.",
+    ] {
+        assert!(spanish_print_fallback(key).is_some(), "missing Spanish fallback for {key:?}");
+    }
+}

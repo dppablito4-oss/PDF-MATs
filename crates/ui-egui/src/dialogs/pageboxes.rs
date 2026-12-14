@@ -175,7 +175,7 @@ fn crop_frame(page: Rect, margins: [f64; 4], points_per_pixel: f64) -> Rect {
     Rect::from_min_max(pos2(page.left() + l, page.top() + to), pos2(page.right() - ri, page.bottom() - bo))
 }
 
-/// Render the full sheet in a separate copy so the preview can also reveal content outside an old crop.
+/// Render the full sheet so the preview can also reveal content outside an old crop.
 #[derive(Clone)]
 struct CropPicture {
     key: (DocId, u64, usize),
@@ -183,6 +183,7 @@ struct CropPicture {
     config: pdfcraft_render::RenderConfig,
     media: [f64; 4],
     unit: f64,
+    needs_uncrop: bool,
 }
 
 impl ThumbSource<usize> for CropPicture {
@@ -196,20 +197,27 @@ impl ThumbSource<usize> for CropPicture {
             if cancel.is_cancelled() {
                 return Err(LoadFailure::Missing);
             }
-            let mut cos = pdfcraft_cos::Document::open_with_password(source.bytes, source.config.password.as_deref())
+            let render_bytes = if source.needs_uncrop {
+                let mut cos = pdfcraft_cos::Document::open_with_password(source.bytes, source.config.password.as_deref())
+                    .map_err(|e| LoadFailure::Message(e.to_string()))?;
+                let object = pdfcraft_model::pages(&cos).get(page).map(|p| p.obj).ok_or(LoadFailure::Missing)?;
+                let media = pdfcraft_cos::Object::Array(source.media.into_iter().map(pdfcraft_cos::Object::Real).collect());
+                cos.update_dict(object, |dict| {
+                    dict.set(b"CropBox".to_vec(), media);
+                    dict.set(b"Rotate".to_vec(), 0);
+                })
                 .map_err(|e| LoadFailure::Message(e.to_string()))?;
-            let object = pdfcraft_model::pages(&cos).get(page).map(|p| p.obj).ok_or(LoadFailure::Missing)?;
-            let media = pdfcraft_cos::Object::Array(source.media.into_iter().map(pdfcraft_cos::Object::Real).collect());
-            cos.update_dict(object, |dict| {
-                dict.set(b"CropBox".to_vec(), media);
-                dict.set(b"Rotate".to_vec(), 0);
-            })
-            .map_err(|e| LoadFailure::Message(e.to_string()))?;
-            let bytes = pdfcraft_cos::write_full(&cos, &Default::default()).map_err(|e| LoadFailure::Message(e.to_string()))?;
+                let bytes = pdfcraft_cos::write_incremental(&cos, &Default::default())
+                    .or_else(|_| pdfcraft_cos::write_full(&cos, &Default::default()))
+                    .map_err(|e| LoadFailure::Message(e.to_string()))?;
+                Arc::new(bytes)
+            } else {
+                source.bytes
+            };
             let [x0, y0, x1, y1] = source.media;
             let scale = f64::from(side) / ((x1 - x0).max(y1 - y0) * source.unit).max(1.0);
-            let mut renderer = pdfcraft_render::PageRenderer::new(Arc::new(bytes), source.config.on_screen());
-            let out = renderer.render(pdfcraft_render::RenderRequest { page, scale: scale as f32, ..Default::default() });
+            let mut renderer = pdfcraft_render::PageRenderer::new(render_bytes, source.config.on_screen());
+            let out = renderer.render(pdfcraft_render::RenderRequest { page, scale: scale as f32, preview: true, ..Default::default() });
             if let Some(error) = out.error {
                 return Err(LoadFailure::Message(error));
             }
@@ -483,12 +491,14 @@ impl PdfCraftApp {
             fields.set(*key, v);
         }
         fields.set("range", PageRangeOptions::field_value(&d.range));
+        let rotated = doc.info.pages.get(current).is_some_and(|p| p.rotation != 0);
         let picture = page.map(|b| CropPicture {
             key: (id, doc.edit_generation(), current),
             bytes: doc.display.clone(),
             config: self.session.render_config(id).unwrap_or_default(),
             media: b[0],
             unit: page_unit,
+            needs_uncrop: b[1] != b[0] || rotated,
         });
         let dialog = HostedParamDialog::new(ctx, KEY, fields, move |fields| {
             // Resizable, so the preview, which fills the room under the fields, grows with it.

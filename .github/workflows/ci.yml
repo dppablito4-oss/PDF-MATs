@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install Linux UI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            libatk1.0-dev \
+            libfontconfig1-dev \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            pkg-config
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy on PDF-MATs crates
+        run: |
+          cargo clippy --locked -p pdfcraft-print -p pdfcraft-automation -p pdfcraft-ui-egui -- -D warnings
+
+      - name: Test print and automation crates
+        run: |
+          cargo test --locked -p pdfcraft-print -p pdfcraft-automation

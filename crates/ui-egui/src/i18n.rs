@@ -570,22 +570,38 @@ pub fn tr(lang: Lang, s: &str) -> &str {
 
 fn spanish_print_fallback(s: &str) -> Option<&'static str> {
     Some(match s {
+        "2 × 2 sheets" => "2 × 2 hojas",
+        "3 × 3 sheets" => "3 × 3 hojas",
+        "4 × 4 sheets" => "4 × 4 hojas",
+        "Auto-rotate poster" => "Girar póster automáticamente",
+        "Booklet sheets always print in landscape orientation." => "Las hojas del folleto siempre se imprimen en orientación horizontal.",
         "Card scale" => "Escala del DNI",
+        "Cell spacing" => "Espaciado entre celdas",
+        "Centre gutter" => "Medianil central",
         "Copies per source page" => "Copias por página original",
         "Creep:" => "Desplazamiento:",
+        "Custom grid" => "Cuadrícula personalizada",
         "Custom scale" => "Escala personalizada",
         "Detecting paper…" => "Detectando papel…",
+        "Each label is cut to its printed area and turned upright to fit the sheet." => {
+            "Cada etiqueta se recorta a su área impresa y se orienta verticalmente para ajustarse a la hoja."
+        }
         "Each page fits proportionally inside the specified dimensions. Set copies to 0 to fill one sheet per source page." => {
             "Cada página se ajusta proporcionalmente a las medidas indicadas. Introduce 0 copias para llenar una hoja por página original."
         }
+        "Flip 180°" => "Voltear 180°",
         "ID card (DNI)" => "Documento de identidad (DNI)",
+        "ID card (DNI) always prints in portrait orientation." => "El documento de identidad (DNI) siempre se imprime en orientación vertical.",
         "Moves each sheet's pages toward the fold by this much more than the sheet outside it, so the margins match once the booklet is folded and trimmed." => {
             "Desplaza las páginas hacia el pliegue para que los márgenes coincidan al doblar y recortar el folleto."
         }
         "Page Setup…" => "Configurar página…",
         "Page setup dialog is not available on this system." => "La configuración de página no está disponible en este sistema.",
+        "PDF scale: {scale}%" => "Escala del PDF: {scale}%",
         "Piece height" => "Alto de la pieza",
         "Piece width" => "Ancho de la pieza",
+        "Poster layout" => "Diseño de póster",
+        "Poster overview ({cols} × {rows} — Row {row}, Col {col})" => "Vista del póster ({cols} × {rows} — Fila {row}, Col. {col})",
         "Repeat at fixed size" => "Repetir a medida fija",
         "Select each card's front and back as consecutive pages. Crop away any surrounding page before printing." => {
             "Selecciona el anverso y el reverso de cada documento como páginas consecutivas. Recorta el fondo antes de imprimir."
@@ -595,6 +611,17 @@ fn spanish_print_fallback(s: &str) -> Option<&'static str> {
         }
         "Swap front and back" => "Intercambiar anverso y reverso",
         "The printer's paper sizes are still being read" => "Se están leyendo los tamaños de papel de la impresora",
+        "Tile scale (%)" => "Escala de mosaico (%)",
+        "Two-sided printing applies only when printing to a printer." => "La impresión a doble cara solo se aplica al imprimir en una impresora.",
+        "Two-sided: Flip on short edge (fixed for Booklet)" => "Doble cara: voltear por el borde corto (fijo para folleto)",
+        "Two-sided: Off (single-sided pass)" => "Doble cara: desactivada (pasada a una cara)",
+        "Two-sided: Printer driver does not support automatic duplex; configure in Properties… or print Front/Back separately." => {
+            "Doble cara: el controlador no admite dúplex automático; configúralo en Propiedades… o imprime anverso y reverso por separado."
+        }
+        "Two-sided: Save as PDF writes imposed sheets (print two-sided on the short edge)." => {
+            "Doble cara: Guardar como PDF genera hojas impuestas (imprime a doble cara por el borde corto)."
+        }
+        "{label}. Use arrow keys or click a tile to preview it." => "{label}. Usa las flechas o haz clic en una hoja para previsualizarla.",
         _ => return None,
     })
 }
