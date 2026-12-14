@@ -51,11 +51,15 @@ Por ejemplo, una vez creadas las carpetas `C:\PDF-MATs\documentos` y `C:\PDF-MAT
   "mcpServers": {
     "pdf-mats": {
       "command": "C:\\ruta\\a\\PDF-MATs\\target\\release\\pdfcraft-cli.exe",
-      "args": ["mcp", "--headless", "--automation-read-root", "C:\\PDF-MATs\\documentos", "--automation-write-root", "C:\\PDF-MATs\\salida"]
+      "args": ["mcp", "--headless", "--compact", "--automation-read-root", "C:\\PDF-MATs\\documentos", "--automation-write-root", "C:\\PDF-MATs\\salida"]
     }
   }
 }
 ```
+
+El modo `--compact` anuncia 17 herramientas en esta sesión independiente. Usa `tool_search` para descubrir otras por nombre o categoría y `tool_call` para ejecutarlas. Si tu cliente necesita el catálogo completo desde el inicio, quita `--compact`.
+
+Para PDF largos, abre el documento una vez con `doc_open` y reutiliza su identificador. Solicita solo las páginas necesarias con `text_extract` o el recurso `pdfcraft://doc/{doc}/page/{page}/text`. La primera página es la 1. Para inspección visual usa `render_preview` con `max_side` en lugar de transferir la página completa a alta resolución.
 
 Sustituye la ruta del ejecutable por la de tu instalación. Este ejemplo abre una sesión independiente, no controla la ventana que ya tengas abierta. La integración con un modelo local y su cliente MCP se configura aparte; consulta [la documentación de MCP](docs/mcp.md) para conocer las herramientas y los modos disponibles.
 

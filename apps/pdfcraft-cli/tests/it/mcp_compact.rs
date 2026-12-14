@@ -88,3 +88,19 @@ fn compact_flag_keeps_the_root() {
     assert!(!text(&reply).contains("is outside the allowed directory"), "{}", text(&reply));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn compact_headless_session_reduces_discovery_bytes_and_keeps_schemas() {
+    let list = request(1, "tools/list", json!({}));
+    let full = session(&["--headless"], std::slice::from_ref(&list)).remove(0);
+    let search = |id| request(id, "tools/call", json!({"name":"tool_search","arguments":{"name":"doc_print"}}));
+    let replies = session(&["--headless", "--compact"], &[list, search(2), search(3)]);
+    let compact = &replies[0];
+    let bytes = |value: &Value| serde_json::to_vec(value).unwrap().len();
+    assert!(bytes(compact) < bytes(&full) / 2);
+    let original = full["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "doc_print").unwrap();
+    let found = &replies[1]["result"]["structuredContent"]["tool"];
+    assert_eq!(found["name"], "doc_print");
+    assert_eq!(found["input_schema"], original["inputSchema"]);
+    assert_eq!(replies[1]["result"], replies[2]["result"]);
+}
