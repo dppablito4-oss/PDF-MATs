@@ -19,6 +19,8 @@ pub enum PrintError {
     TooManySelected(usize),
     #[error("{0}")]
     Invalid(String),
+    #[error("invalid booklet creep")]
+    InvalidBookletCreep,
     #[error("{0}")]
     Spool(String),
     #[error(transparent)]

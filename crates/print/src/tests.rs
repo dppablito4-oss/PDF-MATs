@@ -450,13 +450,13 @@ fn booklet_creep_is_refused_when_it_is_not_a_small_positive_amount() {
         )
     };
     for creep in [f64::NAN, f64::INFINITY, -1.0, MAX_CREEP + 0.1] {
-        assert!(matches!(booklet(&sizes, creep), Err(PrintError::Invalid(_))), "{creep}");
+        assert!(matches!(booklet(&sizes, creep), Err(PrintError::InvalidBookletCreep)), "{creep}");
     }
     assert!(booklet(&sizes, MAX_CREEP).is_ok());
     // 400 pages fold into 100 sheets: 5 pt each would move the innermost past half its cell.
     let thick = vec![(200.0, 300.0); 400];
     assert!(booklet(&thick, 1.0).is_ok());
-    assert!(matches!(booklet(&thick, 5.0), Err(PrintError::Invalid(_))), "the innermost sheet moves too far");
+    assert!(matches!(booklet(&thick, 5.0), Err(PrintError::InvalidBookletCreep)), "the innermost sheet moves too far");
 }
 
 #[test]
@@ -2336,5 +2336,23 @@ fn id_card_stays_vertical_even_when_orientation_is_landscape() {
         assert!(sheets[0].size.0 < sheets[0].size.1, "ID card sheet remains portrait on A4");
         assert!(close(sheets[0].size.0, a4.0) && close(sheets[0].size.1, a4.1));
         assert!(sheets[0].placed[0].matrix.0[5] > sheets[0].placed[1].matrix.0[5], "front stays above back");
+    }
+}
+
+#[test]
+fn booklet_gutter_and_creep_have_distinct_errors() {
+    let mut job = settings(
+        vec![0, 1],
+        Layout::Booklet { subset: BookletSubset::BothSides, binding: Binding::Left, creep: 1.0, gutter: 100.0, auto_rotate: false },
+    );
+    job.paper = (100.0, 120.0);
+    assert_eq!(layout(&[(80.0, 90.0); 2], &job).unwrap_err(), PrintError::Invalid("the booklet gutter is too wide for the paper".into()));
+}
+
+#[test]
+fn invalid_label_dimensions_cannot_create_nonfinite_transforms() {
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let job = settings(vec![0], Layout::Label { flip: false });
+        assert!(layout(&[(bad, 144.0)], &job).is_err());
     }
 }

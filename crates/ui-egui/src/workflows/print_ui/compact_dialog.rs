@@ -750,9 +750,9 @@ impl PdfPrintDialog {
                     ("booklet", tl!("Booklet")),
                     ("poster", tl!("Poster")),
                 ];
-                let extra_modes = [("id_card", tl!("ID card (DNI)")), ("repeat", tl!("Repeat at fixed size"))];
+                let extra_modes = [("id_card", tl!("ID card (DNI)")), ("repeat", tl!("Repeat at fixed size")), ("label", tl!("Label"))];
 
-                let mut tiles: Vec<(&'static str, egui::Id)> = Vec::with_capacity(6);
+                let mut tiles: Vec<(&'static str, egui::Id)> = Vec::with_capacity(primary_modes.len() + extra_modes.len());
                 let mut picked: Option<&'static str> = None;
 
                 ui.horizontal_wrapped(|ui| {

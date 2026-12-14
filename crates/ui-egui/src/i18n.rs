@@ -589,7 +589,59 @@ fn spanish_print_fallback(s: &str) -> Option<&'static str> {
         "Each page fits proportionally inside the specified dimensions. Set copies to 0 to fill one sheet per source page." => {
             "Cada página se ajusta proporcionalmente a las medidas indicadas. Introduce 0 copias para llenar una hoja por página original."
         }
-        "Flip 180°" => "Voltear 180°",
+        "Flip 180°" => "Girar 180°",
+        "Label" => "Etiqueta",
+        "A form field has text that can't be kept yet." => "Todavía no se puede guardar el texto de un campo del formulario.",
+        "Columns and rows must each be 1 to 99." => "El número de filas y de columnas debe estar entre 1 y 99.",
+        "ID card printing needs two pages per card. Select the front and back of each card." => {
+            "Se necesitan dos páginas por DNI. Selecciona el anverso y el reverso de cada documento."
+        }
+        "Piece width and height must each be at least 1 mm." => "El ancho y el alto de cada pieza deben ser de al menos 1 mm.",
+        "Poster columns and rows must each be at least 1." => "El póster debe tener al menos una fila y una columna.",
+        "Sent to {printer} (this printer's driver controls two-sided printing; verify duplex in Properties…)" => {
+            "Enviado a {printer} (el controlador gestiona la impresión a doble cara. Comprueba la opción en Propiedades…)"
+        }
+        "Sent to {printer}: {msg} (this printer's driver controls two-sided printing; verify duplex in Properties…)" => {
+            "Enviado a {printer}: {msg} (el controlador gestiona la impresión a doble cara. Comprueba la opción en Propiedades…)"
+        }
+        "Sheet {shown} of {count}" => "Hoja {shown} de {count}",
+        "The browser's print dialog decides copies, two-sided printing and colour." => {
+            "El cuadro de impresión del navegador controla las copias, la impresión a doble cara y el color."
+        }
+        "The composition exceeds 500 sheets or 10,000 pieces. Choose fewer pages or copies." => {
+            "La composición supera las 500 hojas o las 10 000 piezas. Selecciona menos páginas o copias."
+        }
+        "The creep moves the innermost sheet's pages too far for this many pages. Reduce Creep." => {
+            "El desplazamiento mueve demasiado las páginas de la hoja interior del folleto. Reduce el desplazamiento."
+        }
+        "The piece does not fit. Choose larger paper, turn the sheet or enter smaller dimensions." => {
+            "La pieza no cabe. Elige un papel más grande, gira la hoja o reduce las dimensiones."
+        }
+        "The poster would need more than 1024 sheets." | "the poster would need more than 1024 sheets" => "El póster necesitaría más de 1024 hojas.",
+        "There is no document to print." => "No hay ningún documento para imprimir.",
+        "an area prints with Fit, Actual size, Shrink or a custom scale" => {
+            "Para imprimir un área, elige Ajustar, Tamaño real, Reducir o una escala personalizada."
+        }
+        "invalid booklet gutter" => "El medianil del folleto no es válido.",
+        "invalid number of pages per sheet" => "El número de páginas por hoja no es válido.",
+        "invalid page grid spacing" => "La separación entre celdas no es válida.",
+        "invalid page size" => "El tamaño de la página no es válido.",
+        "invalid paper size" => "El tamaño del papel no es válido.",
+        "invalid poster grid" => "La cuadrícula del póster no es válida.",
+        "invalid tile scale or overlap" => "La escala o el solapamiento no son válidos.",
+        "page size cannot be scaled to the grid" => "No se puede ajustar la página a la cuadrícula.",
+        "page size cannot be scaled to the poster grid" => "No se puede ajustar la página a la cuadrícula del póster.",
+        "page size is missing" => "Falta el tamaño de la página.",
+        "the overlap is larger than the tile" => "El solapamiento supera el tamaño de la hoja.",
+        "the page grid does not fit on the paper" => "La cuadrícula de páginas no cabe en el papel.",
+        "the scale must be more than 0%" => "La escala debe ser mayor que el 0 %.",
+        "the selected area is empty or not on one page" => "El área seleccionada está vacía o abarca más de una página.",
+        "A source page has an invalid size." => "Una de las páginas de origen tiene un tamaño no válido.",
+        "Preparing labels…" => "Preparando etiquetas…",
+        "the booklet gutter is too wide for the paper" => "El medianil del folleto es demasiado ancho para el papel.",
+        "Both ID card faces cannot fit at this scale. Choose larger paper or use 100%." => {
+            "Las dos caras del DNI no caben a esta escala. Elige un papel más grande o usa el 100 %."
+        }
         "ID card (DNI)" => "Documento de identidad (DNI)",
         "ID card (DNI) always prints in portrait orientation." => "El documento de identidad (DNI) siempre se imprime en orientación vertical.",
         "Moves each sheet's pages toward the fold by this much more than the sheet outside it, so the margins match once the booklet is folded and trimmed." => {

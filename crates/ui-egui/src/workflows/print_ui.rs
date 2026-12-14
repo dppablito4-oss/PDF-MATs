@@ -24,9 +24,8 @@ pub use draft::{CUSTOM_SCALE, Handling, IMAGE_DPI, PrintDraft, Which};
 pub use setups::PrinterSetup;
 pub(crate) use setups::{from_json as setups_from_json, to_json as setups_to_json};
 
-/// Label printing reads the printed area of at most this many pages (each is a quick render on
-/// the UI thread); further pages print whole.
-pub(crate) const LABEL_CROP_PAGES: usize = 50;
+/// Yield between batches so cancelling the dialog stops work on large jobs.
+const LABEL_BATCH: usize = 2;
 /// Two-sided reads running at once. A driver Windows can't reach holds its read for about 48 s,
 /// so picking printer after printer could otherwise start a thread for each; past this, the
 /// printer picked is asked once a read finishes.
@@ -227,49 +226,60 @@ pub enum PrintStart {
     Picking,
 }
 
+fn label_batch(pages: &[usize], processed: usize, limit: usize) -> &[usize] {
+    &pages[processed.min(pages.len())..processed.saturating_add(limit).min(pages.len())]
+}
+
 impl PdfCraftApp {
-    /// Label printing: find each printed page's printed area (a quick low-resolution render, as
-    /// Fit Visible does) and which way its text runs. Only the pages being printed are read, at
-    /// most [`LABEL_CROP_PAGES`] of them (the rest print whole); read again when they change.
-    pub(crate) fn read_label_crops(&mut self, id: pdfcraft_engine::DocId) {
-        let Some(doc) = self.session.get(id) else { return };
+    /// Process a bounded batch per preview pass. Blank pages legitimately have no crop.
+    fn read_label_crops(&mut self, id: pdfcraft_engine::DocId, limit: usize) -> Result<bool, String> {
+        let doc = self.session.get(id).ok_or_else(|| tl!("There is no document to print.").to_owned())?;
         let labels: Vec<String> = doc.info.pages.iter().map(|p| p.label.clone()).collect();
         let mut pages = self.print_draft.settings(doc.info.pages.len(), &labels).map(|s| s.pages).unwrap_or_default();
         pages.sort_unstable();
         pages.dedup();
-        pages.truncate(LABEL_CROP_PAGES);
-        if self.print_draft.crop_pages.as_ref() == Some(&pages) {
-            return;
+        let d = &mut self.print_draft;
+        let revision = (id, doc.edit_generation());
+        if d.crop_revision != Some(revision) || d.crop_pages.as_ref() != Some(&pages) {
+            d.crop_revision = Some(revision);
+            d.crop_pages = Some(pages.clone());
+            d.crop_processed = 0;
+            d.crops = vec![None; doc.info.pages.len()];
         }
-        let up = self.session.print_text_up(id, &pages);
+        let batch = label_batch(&pages, d.crop_processed, limit);
+        if batch.is_empty() {
+            return Ok(true);
+        }
+        let up = self.session.print_text_up(id, batch);
         let config = pdfcraft_render::RenderConfig { password: doc.password.as_deref().map(std::sync::Arc::from), ..Default::default() };
         let mut r = pdfcraft_render::PageRenderer::new(doc.bytes.clone(), config);
-        self.print_draft.crops = doc
-            .info
-            .pages
-            .iter()
-            .enumerate()
-            .map(|(page, p)| {
-                let (w, h) = (f64::from(p.width), f64::from(p.height));
-                if pages.binary_search(&page).is_err() || w <= 0.0 || h <= 0.0 {
-                    return None;
-                }
-                let out = r.render(pdfcraft_render::RenderRequest {
-                    page,
-                    kind: pdfcraft_render::RequestKind::Pixels,
-                    tile: None,
-                    scale: (1000.0 / w.max(h) as f32).clamp(0.1, 4.0),
-                    tag: 0,
-                    preview: false,
-                });
-                let [u0, v0, u1, v1] = crate::zoom_snap::ink_bounds(out.width as usize, out.height as usize, &out.rgba)?;
+        for &page in batch {
+            let Some(p) = doc.info.pages.get(page) else { continue };
+            let (w, h) = (f64::from(p.width), f64::from(p.height));
+            if w <= 0.0 || h <= 0.0 {
+                continue;
+            }
+
+            let out = r.render(pdfcraft_render::RenderRequest {
+                page,
+                kind: pdfcraft_render::RequestKind::Pixels,
+                tile: None,
+                scale: (1000.0 / w.max(h) as f32).clamp(0.1, 4.0),
+                tag: 0,
+                preview: false,
+            });
+            if let Some(error) = out.error {
+                return Err(error);
+            }
+            if let Some([u0, v0, u1, v1]) = crate::zoom_snap::ink_bounds(out.width as usize, out.height as usize, &out.rgba) {
                 // Image rows run down from the top; display space runs up. Half a millimetre of slack.
                 let pad = 1.5;
                 let rect = [f64::from(u0) * w - pad, (1.0 - f64::from(v1)) * h - pad, f64::from(u1) * w + pad, (1.0 - f64::from(v0)) * h + pad];
-                Some(print::Crop { rect, text_up: up.get(page).copied().unwrap_or(false) })
-            })
-            .collect();
-        self.print_draft.crop_pages = Some(pages);
+                d.crops[page] = Some(print::Crop { rect, text_up: up.get(page).copied().unwrap_or(false) });
+            }
+        }
+        d.crop_processed += batch.len();
+        Ok(d.crop_processed == pages.len())
     }
 
     /// Remember a printer list the spooler gave: it is what the next open offers at once, and a
@@ -556,12 +566,10 @@ impl PdfCraftApp {
         let Some((_, id)) = self.active_ids() else { return Err(tl!("There is no document to print.").to_string()) };
         // A form's Will Print script runs first: what it changes is printed.
         if self.session.get(id).is_some_and(|d| d.allows_printing()) {
-            let before = self.session.get(id).map(|d| d.edit_generation());
             self.run_document_actions(ctx, id, pdfcraft_engine::js::DocumentScriptEvent::WillPrint);
-            // What it showed may lie outside the printed areas Label printing found: find them again.
-            if self.session.get(id).map(|d| d.edit_generation()) != before && self.print_draft.handling == Handling::Label {
-                self.print_draft.crop_pages = None;
-                self.read_label_crops(id);
+            // A pending form edit or WillPrint may have changed the content after preview.
+            if self.print_draft.handling == Handling::Label {
+                self.read_label_crops(id, usize::MAX)?;
             }
         }
         let Some(doc) = self.session.get(id) else { return Err(tl!("There is no document to print.").to_string()) };
@@ -844,6 +852,22 @@ mod tests {
 
     /// A paper box as the dialog might draw it.
     const PANE: Option<egui::Vec2> = Some(egui::vec2(296.0, 356.0));
+
+    #[test]
+    fn label_batches_cover_every_requested_page_once() {
+        for count in [0, 1, 49, 50, 51, 100, 500] {
+            let pages = (0..count).map(|i| i * 2).collect::<Vec<_>>();
+            let mut seen = Vec::new();
+            while seen.len() < count {
+                let batch = label_batch(&pages, seen.len(), LABEL_BATCH);
+                assert!(!batch.is_empty() && batch.len() <= LABEL_BATCH);
+                seen.extend_from_slice(batch);
+            }
+            assert_eq!(seen, pages);
+            assert!(label_batch(&pages, count, LABEL_BATCH).is_empty());
+            assert_eq!(label_batch(&pages, 1, usize::MAX), &pages[1.min(count)..]);
+        }
+    }
 
     #[test]
     fn poster_overview_requests_the_source_on_a_blank_tile() {
