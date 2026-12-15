@@ -702,3 +702,29 @@ fn date_languages_are_the_interface_languages() {
 fn properties_stale_notice_is_in_translation_scan() {
     assert!(ui_literals().contains("The document changed. Reopen Document Properties to edit the current version."));
 }
+
+#[test]
+fn spanish_print_fallback_covers_compact_dialog_strings() {
+    for key in [
+        "Poster layout",
+        "Tile scale (%)",
+        "2 × 2 sheets",
+        "Auto-rotate poster",
+        "Cell spacing",
+        "Centre gutter",
+        "Flip 180°",
+        "Label",
+        "Sheet {shown} of {count}",
+        "ID card printing needs two pages per card. Select the front and back of each card.",
+        "The composition exceeds 500 sheets or 10,000 pieces. Choose fewer pages or copies.",
+        "The creep moves the innermost sheet's pages too far for this many pages. Reduce Creep.",
+        "Preparing labels…",
+        "the booklet gutter is too wide for the paper",
+        "Both ID card faces cannot fit at this scale. Choose larger paper or use 100%.",
+        "ID card (DNI) always prints in portrait orientation.",
+        "Booklet sheets always print in landscape orientation.",
+        "Two-sided printing applies only when printing to a printer.",
+    ] {
+        assert!(spanish_print_fallback(key).is_some(), "missing Spanish fallback for {key:?}");
+    }
+}

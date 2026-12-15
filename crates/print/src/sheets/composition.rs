@@ -35,7 +35,7 @@ pub(super) fn id_cards(sizes: &[(f64, f64)], pages: &[usize], paper: (f64, f64),
     let (w, h) = (85.6 * POINTS_PER_MM * scale, 54.0 * POINTS_PER_MM * scale);
     let (x, y) = ((paper.0 - w) / 2.0, (paper.1 - (2.0 * h + GAP)) / 2.0);
     if x + FIT_TOLERANCE < MARGIN || y + FIT_TOLERANCE < MARGIN {
-        return Err(PrintError::Invalid("Both ID card faces cannot fit at this scale. Choose larger paper, turn the sheet or use 100%.".into()));
+        return Err(PrintError::Invalid("Both ID card faces cannot fit at this scale. Choose larger paper or use 100%.".into()));
     }
     let front = [x, y + h + GAP, x + w, y + 2.0 * h + GAP];
     let back = [x, y, x + w, y + h];

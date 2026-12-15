@@ -327,7 +327,15 @@ pub fn layout(sizes: &[(f64, f64)], settings: &Settings) -> Result<Vec<Sheet>, P
     let area = selected_area(sizes, &pages, settings)?;
     match settings.layout {
         Layout::Size { mode, auto_rotate } => layout_size(sizes, &pages, settings, mode, auto_rotate, area),
-        Layout::Label { flip } => Ok(layout_labels(sizes, &pages, paper, settings.orientation, settings, flip)),
+        Layout::Label { flip } => {
+            if pages.iter().any(|&p| {
+                let (w, h) = sizes[p];
+                !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0
+            }) {
+                return Err(PrintError::Invalid("A source page has an invalid size.".into()));
+            }
+            Ok(layout_labels(sizes, &pages, paper, settings.orientation, settings, flip))
+        }
         Layout::IdCard { enlarged, swap_faces } => {
             // ID cards always lay out on a vertical sheet even when coming from landscape modes.
             let size = oriented(paper, Orientation::Portrait, false);
@@ -479,7 +487,7 @@ fn layout_booklet(sizes: &[(f64, f64)], pages: &[usize], paper: (f64, f64), spec
     // empty (checked above), so there is at least one sheet.
     let innermost = creep * (n4 / 4 - 1) as f64;
     if !((0.0..=MAX_CREEP).contains(&creep) && innermost < half / 2.0) {
-        return Err(PrintError::Invalid("invalid booklet creep".into()));
+        return Err(PrintError::InvalidBookletCreep);
     }
     let mut sheets = Vec::new();
     // Reserve room for the shift before fitting pages when a gutter is requested.

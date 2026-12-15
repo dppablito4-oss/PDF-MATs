@@ -135,6 +135,7 @@ fn handling_control(d: &PrintDraft) -> Param {
         (Handling::Poster, lbl(tl!("Poster"))),
         (Handling::IdCard, lbl(tl!("ID card (DNI)"))),
         (Handling::Repeat, lbl(tl!("Repeat at fixed size"))),
+        (Handling::Label, lbl(tl!("Label"))),
     ];
     if d.which == Which::Area {
         return Param::new("handling", lbl(tl!("Layout")), ParamKind::radio(options(&HANDLING, vec![modes[0].clone()]), Some("size".into())))
@@ -377,6 +378,8 @@ fn sizing_section(d: &PrintDraft, units: Unit) -> PrintSection {
         number("custom_scale", lbl(tl!("Custom scale")), scale, d.custom_scale, 1.0, 0, UnitKind::Percent).visible_when("size", "custom"),
     ));
     params.push(size(check("size_auto_rotate", lbl(tl!("Auto-rotate pages")), d.size_auto_rotate)));
+
+    params.push(on("label")(check("label_flip", lbl(tl!("Flip 180°")), d.label_flip)));
 
     let id_card = on("id_card");
     params.push(id_card(choice(

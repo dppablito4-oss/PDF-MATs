@@ -182,7 +182,11 @@ impl<S: Sessions> McpServer<S> {
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": self.tool_list() })),
+            "tools/list" => {
+                let mut list = json!({});
+                list["tools"] = Value::Array(self.tool_list());
+                Ok(list)
+            }
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).ok_or((INVALID_PARAMS, "tools/call needs a tool name".to_string()))?;
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
@@ -249,7 +253,7 @@ impl<S: Sessions> McpServer<S> {
     /// What `tools/list` returns: every tool, or in compact mode the core set and the meta tools;
     /// then the router's own tools.
     fn tool_list(&self) -> Vec<Value> {
-        let all = crate::tools();
+        let all = &*crate::tools::TOOLS;
         let mut out: Vec<Value> = if self.compact {
             let mut out: Vec<Value> = COMPACT_CORE_TOOLS.iter().filter_map(|n| all.iter().find(|t| t.name == *n)).map(tool_json).collect();
             out.extend(meta_tools());
@@ -350,7 +354,7 @@ fn search_tools(args: &Value) -> Result<Value, String> {
         Some(_) => Err(format!("{TOOL_SEARCH}: {key} must be a string")),
     };
     let (query, category, name) = (text("query")?, text("category")?, text("name")?);
-    let all = crate::tools();
+    let all = &*crate::tools::TOOLS;
     if let Some(name) = name {
         let t =
             all.iter().find(|t| t.name == name).ok_or_else(|| format!("unknown tool {name:?}; call {TOOL_SEARCH} without name to list the tools"))?;
@@ -368,6 +372,9 @@ fn search_tools(args: &Value) -> Result<Value, String> {
         .iter()
         .filter(|t| category.as_deref().is_none_or(|c| category_of(t.name) == c))
         .filter(|t| {
+            if words.is_empty() {
+                return true;
+            }
             let haystack = format!("{} {} {}", t.name, t.title, t.description).to_lowercase();
             words.iter().all(|w| haystack.contains(w.as_str()))
         })
@@ -515,17 +522,6 @@ impl<S: Sessions> McpServer<S> {
         let session = self.automation.session().map_err(|e| (INVALID_PARAMS, e))?;
         let call = |a: &mut Automation, tool: &str, args: Value| a.call(tool, &args).map_err(|e| (INVALID_PARAMS, e.to_string()));
         let json_of = |c: Vec<Content>| c.into_iter().find_map(|c| if let Content::Json(v) = c { Some(v) } else { None }).unwrap_or(Value::Null);
-        let text_of = |v: &Value, headings: bool| {
-            let pages = v["pages"].as_array().cloned().unwrap_or_default();
-            let parts: Vec<String> = pages
-                .iter()
-                .map(|p| {
-                    let t = p["text"].as_str().unwrap_or("");
-                    if headings { format!("Page {}\n{t}", p["page"]) } else { t.to_owned() }
-                })
-                .collect();
-            parts.join("\n\n")
-        };
         Ok(match r {
             Resource::Info(doc) => {
                 let v = json_of(call(session, "doc_info", json!({ "doc": doc }))?);
@@ -533,11 +529,11 @@ impl<S: Sessions> McpServer<S> {
             }
             Resource::Text(doc) => {
                 let v = json_of(call(session, "text_extract", json!({ "doc": doc }))?);
-                json!({ "uri": uri, "mimeType": "text/plain", "text": text_of(&v, true) })
+                text_resource(uri, &v, true)
             }
             Resource::PageText(doc, page) => {
                 let v = json_of(call(session, "text_extract", json!({ "doc": doc, "pages": [page] }))?);
-                json!({ "uri": uri, "mimeType": "text/plain", "text": text_of(&v, false) })
+                text_resource(uri, &v, false)
             }
             Resource::PageImage(doc, page, dpi) => {
                 let mut args = json!({ "doc": doc, "page": page });
@@ -551,6 +547,25 @@ impl<S: Sessions> McpServer<S> {
             }
         })
     }
+}
+
+/// Borrow extraction results and append directly to the final response string.
+/// Document resources keep page headings, single-page resources return the text alone.
+fn text_resource(uri: &str, value: &Value, headings: bool) -> Value {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for (index, page) in value["pages"].as_array().into_iter().flatten().enumerate() {
+        if index != 0 {
+            text.push_str("\n\n");
+        }
+        if headings {
+            let _ = writeln!(text, "Page {}", page["page"]);
+        }
+        text.push_str(page["text"].as_str().unwrap_or(""));
+    }
+    let mut resource = json!({"uri": uri, "mimeType": "text/plain"});
+    resource["text"] = Value::String(text);
+    resource
 }
 
 fn tool_json(t: &crate::ToolDef) -> Value {
@@ -595,6 +610,20 @@ mod tests {
 
     use super::{McpServer, Resource, first_sentence, parse_uri};
     use crate::Automation;
+
+    #[test]
+    fn text_resources_keep_page_numbers_blank_pages_and_unicode() {
+        let v = json!({"pages":[{"page":1,"text":"Niño"},{"page":2,"text":""},{"page":3,"text":"東京"}]});
+        let uri = "pdfcraft://doc/7/text";
+        assert_eq!(
+            super::text_resource(uri, &v, true),
+            json!({
+                "uri":uri, "mimeType":"text/plain", "text":"Page 1\nNiño\n\nPage 2\n\n\nPage 3\n東京"
+            })
+        );
+        assert_eq!(super::text_resource(uri, &json!({"pages":[{"page":3,"text":"東京"}]}), false)["text"], "東京");
+        assert_eq!(super::text_resource(uri, &json!({"pages":[]}), true)["text"], "");
+    }
 
     #[test]
     fn conventions_panic_is_a_tool_error() {

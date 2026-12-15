@@ -174,6 +174,15 @@ pub fn import_pages(dst: &mut Document, src: &Document, src_pages: &[usize], at:
     import_pages_with(dst, src, src_pages, at, FieldConflicts::Merge).map(|o| o.pages)
 }
 
+/// Copy only a preview page, retaining the mapping needed by display overrides.
+/// Skip document metadata, bookmarks and attachments from a normal extraction.
+pub fn preview_page(src: &Document, page: usize) -> Result<(Document, HashMap<ObjRef, ObjRef>), OrganizeError> {
+    let mut out = Document::new_empty();
+    let imported = import_pages_mapped(&mut out, src, &[page], 0, FieldConflicts::Merge)?;
+    crate::prune::prune_unused_xobjects(&mut out)?;
+    Ok((out, imported.objects))
+}
+
 /// What `import_pages_mapped` copied.
 struct Imported {
     /// The new pages, in order.

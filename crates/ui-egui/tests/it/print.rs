@@ -1952,15 +1952,42 @@ fn each_printer_keeps_whether_it_prints_the_pages_reversed() {
 }
 
 #[test]
-fn print_dialog_hides_label_mode_and_supports_keyboard_mode_selection() {
+fn labels_past_fifty_are_cropped_and_changing_selection_resets_progress() {
+    let mut h = rig_on(ScriptedFiles::new(), |app| {
+        app.open_bytes(&egui::Context::default(), "labels.pdf", None, crate::support::fixtures::pdf_pages(51)).unwrap();
+    });
+    h.open();
+    h.state_mut().print_draft.set_handling(pdfcraft_ui_egui::PrintHandling::Label);
+    h.run_steps(30);
+    assert_eq!(h.state().print_draft.crop_processed, 51);
+    assert!(h.state().print_draft.crops[50].is_some());
+    h.set("which", json!("current"));
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.crop_processed, 1);
+    assert!(h.state().print_draft.crops[50].is_none());
+}
+
+#[test]
+fn print_dialog_exposes_label_mode_and_supports_keyboard_mode_selection() {
     use pdfcraft_ui_egui::PrintHandling;
     let mut h = harness();
     h.open();
     h.settle();
 
-    // Label is removed from the visible dialog and its accessible selector.
-    assert!(h.query_by_role_and_label(Role::RadioButton, "Label").is_none());
-    assert!(h.query_by_label("Label").is_none());
+    let original_paper = h.state().print_draft.paper;
+    h.get_by_role_and_label(Role::RadioButton, "Label").click();
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.handling, PrintHandling::Label);
+    assert_eq!(h.state().print_draft.paper, pdfcraft_engine::print::LABEL_PAPER);
+    h.set("label_flip", json!(true));
+    assert!(h.state().print_draft.label_flip);
+    h.set("label_flip", json!(false));
+    h.get_by_role_and_label(Role::CheckBox, "Flip 180°").click();
+    h.run_steps(3);
+    assert!(h.state().print_draft.label_flip);
+    h.get_by_role_and_label(Role::RadioButton, "Single page").click();
+    h.run_steps(3);
+    assert_eq!(h.state().print_draft.paper, original_paper);
 
     // Accessible preview surface is present and exposes a name starting with "Preview".
     assert!(h.query_by(|n| n.role() == Role::Image && n.label().as_deref().is_some_and(|l| l.starts_with("Preview"))).is_some());

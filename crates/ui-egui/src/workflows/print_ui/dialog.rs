@@ -114,6 +114,8 @@ impl PdfCraftApp {
             orientation: fresh.orientation,
             crops: Vec::new(),
             crop_pages: None,
+            crop_revision: None,
+            crop_processed: 0,
             printer_picked: picked,
             units: self.units,
             printer: printer.clone(),
@@ -273,17 +275,22 @@ impl PdfCraftApp {
             Some(PagerStep::Next) => d.sheet = d.sheet.saturating_add(1),
             None => {}
         }
-        if d.handling == Handling::Label {
-            self.read_label_crops(id);
-        }
+        let crops_ready = if d.handling == Handling::Label { self.read_label_crops(id, super::LABEL_BATCH) } else { Ok(true) };
 
         // The layout, once per pass; the sheet index is clamped here.
         let d = &mut self.print_draft;
-        let settings_result = d.settings(sizes.len(), &labels);
+        let settings_result = match crops_ready {
+            Ok(true) => d.settings(sizes.len(), &labels),
+            Ok(false) => {
+                ctx.request_repaint();
+                Err(tl!("Preparing labels…").to_owned())
+            }
+            Err(message) => Err(message),
+        };
         let laid = settings_result.as_ref().ok().map(|s| print::layout(&sizes, s));
         // Creep within its field's range can still be too much for a thick booklet.
-        let too_much_creep = d.handling == Handling::Booklet && d.creep > 0.0 && matches!(laid, Some(Err(_)));
         let layout_error = laid.as_ref().and_then(|result| result.as_ref().err()).map(ToString::to_string);
+        let too_much_creep = d.handling == Handling::Booklet && d.creep > 0.0 && matches!(&laid, Some(Err(print::PrintError::InvalidBookletCreep)));
         let sheets = laid.and_then(Result::ok).unwrap_or_default();
         d.sheet = d.sheet.min(sheets.len().saturating_sub(1));
 
@@ -329,7 +336,11 @@ impl PdfCraftApp {
         dialog.set_duplex_by_layout(booklet);
         dialog.set_settings_valid(settings_valid);
 
-        if ok.is_some() {
+        if ok.is_some()
+            && let Err(message) = settings_result
+        {
+            self.answer_print(Err(Label::from(message)));
+        } else if ok.is_some() {
             match self.print_now(ctx) {
                 Ok(PrintStart::Sent) => self.answer_print(Ok(())),
                 // The Save as PDF continuation answers the held OK.

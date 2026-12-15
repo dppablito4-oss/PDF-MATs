@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CRAFT_FONTS_DIR: ${{ github.workspace }}/target/craft-fonts
+  CRAFT_FONTS_REQUIRED: "1"
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Embed pinned UI fonts
+        uses: actions/checkout@v6
+        with:
+          repository: storytold/craft-fonts
+          ref: 24784f1552471dad877558495d2f3acfc50430c5
+          path: target/craft-fonts
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+
+      - name: Install Linux UI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            libatk1.0-dev \
+            libfontconfig1-dev \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            pkg-config
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy on PDF-MATs crates
+        run: |
+          cargo clippy --locked -p pdfcraft-print -p pdfcraft-automation -p pdfcraft-ui-egui -p pdfcraft-engine -p pdfcraft-organize -- -D warnings
+
+      - name: Test print and automation crates
+        run: |
+          cargo test --locked -p pdfcraft-print -p pdfcraft-automation
+
+      - name: Prepare pinned translation catalogs
+        run: |
+          git init target/craft-i18n
+          git -C target/craft-i18n fetch --depth=1 https://github.com/storytold/craft-i18n.git "$(tr -d '[:space:]' < craft-i18n.rev)"
+          git -C target/craft-i18n checkout --detach FETCH_HEAD
+          echo "CRAFT_I18N_DIR=$PWD/target/craft-i18n" >> "$GITHUB_ENV"
+          echo "CRAFT_I18N_REQUIRED=1" >> "$GITHUB_ENV"
+
+      - name: Check compact MCP discovery over stdio
+        run: cargo test --locked -p pdfcraft-cli --test it mcp_compact
+
+      - name: Test UI and document engine
+        run: cargo test --locked -p pdfcraft-ui-egui -p pdfcraft-engine -p pdfcraft-organize
+
+      - name: Check uncropped preview with a synthetic scan
+        run: |
+          python3 docs/audit/fixtures.py "$RUNNER_TEMP/scans" --ci
+          PDFMATS_SCAN="$RUNNER_TEMP/scans/scan-10.pdf" cargo test --locked -p pdfcraft-ui-egui --lib measure_single_page_preview -- --ignored --nocapture
+
+      - name: Check architecture, features and translations
+        run: |
+          cargo xtask layers
+          cargo xtask parity
+          cargo xtask assets
+          cargo xtask i18n-report
+          cargo check --locked -p pdfcraft-cli --no-default-features
+          cargo xtask wasm
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: storytold/craft-fonts
+          ref: 24784f1552471dad877558495d2f3acfc50430c5
+          path: target/craft-fonts
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build desktop with pinned translations
+        shell: pwsh
+        run: |
+          $env:CRAFT_I18N_DIR = Join-Path $PWD 'target/craft-i18n'
+          git init $env:CRAFT_I18N_DIR
+          git -C $env:CRAFT_I18N_DIR fetch --depth=1 https://github.com/storytold/craft-i18n.git (Get-Content craft-i18n.rev -Raw).Trim()
+          git -C $env:CRAFT_I18N_DIR checkout --detach FETCH_HEAD
+          $env:CRAFT_I18N_REQUIRED = '1'
+          cargo build --locked -p pdfcraft
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p pdfcraft-print

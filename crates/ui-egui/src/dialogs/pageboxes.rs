@@ -175,7 +175,7 @@ fn crop_frame(page: Rect, margins: [f64; 4], points_per_pixel: f64) -> Rect {
     Rect::from_min_max(pos2(page.left() + l, page.top() + to), pos2(page.right() - ri, page.bottom() - bo))
 }
 
-/// Render the full sheet in a separate copy so the preview can also reveal content outside an old crop.
+/// Render the full sheet so the preview can also reveal content outside an old crop.
 #[derive(Clone)]
 struct CropPicture {
     key: (DocId, u64, usize),
@@ -183,11 +183,77 @@ struct CropPicture {
     config: pdfcraft_render::RenderConfig,
     media: [f64; 4],
     unit: f64,
+    needs_uncrop: bool,
+}
+
+fn uncropped_page(bytes: Arc<Vec<u8>>, page: usize, media: [f64; 4], config: &mut pdfcraft_render::RenderConfig) -> Result<Arc<Vec<u8>>, String> {
+    use pdfcraft_cos::{Document, Object};
+    let src = Document::open_with_password(bytes, config.password.as_deref()).map_err(|e| e.to_string())?;
+    let (mut out, objects) = pdfcraft_engine::preview_page(&src, page).map_err(|e| e.to_string())?;
+    let object = pdfcraft_model::pages(&out).first().ok_or("Missing preview page")?.obj;
+    // Full saves renumber the imported objects a second time. Carry only requested
+    // display references through that save in a private dictionary on the temporary page.
+    let mut refs = pdfcraft_cos::Dict::new();
+    let mut remember = |n: i32, g: i32| {
+        if let (Ok(num), Ok(generation)) = (n.try_into(), g.try_into())
+            && let Some(&copy) = objects.get(&pdfcraft_cos::ObjRef { num, generation })
+        {
+            refs.set(format!("{n}_{g}").into_bytes(), Object::Ref(copy));
+        }
+    };
+    for &(n, g, _) in config.layers.iter().chain(config.annotations.iter()) {
+        remember(n, g);
+    }
+    for &(a, b, c, d) in config.appearances.iter() {
+        remember(a, b);
+        remember(c, d);
+    }
+    let has_refs = refs.iter().next().is_some();
+    const IDS: &[u8] = b"PDFMATsPreviewRefs";
+    out.update_dict(object, |dict| {
+        dict.set(b"CropBox".to_vec(), Object::Array(media.into_iter().map(Object::Real).collect()));
+        dict.set(b"Rotate".to_vec(), 0);
+        if has_refs {
+            dict.set(IDS.to_vec(), Object::Dict(refs));
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    let bytes = Arc::new(pdfcraft_cos::write_full(&out, &Default::default()).map_err(|e| e.to_string())?);
+    config.password = None;
+    if !has_refs {
+        config.layers = Default::default();
+        config.annotations = Default::default();
+        config.appearances = Default::default();
+        return Ok(bytes);
+    }
+    let saved = Document::open(bytes.clone()).map_err(|e| e.to_string())?;
+    let page = pdfcraft_model::pages(&saved).first().ok_or("Missing preview page")?.obj;
+    let obj = saved.get(page);
+    let ids = obj.as_dict().and_then(|d| d.get(IDS)).and_then(Object::as_dict).ok_or("Missing preview references")?;
+    let remap = |n: i32, g: i32| {
+        let id = ids.reference(format!("{n}_{g}").as_bytes())?;
+        Some((i32::try_from(id.num).ok()?, i32::from(id.generation)))
+    };
+    let visibility = |&(n, g, visible): &(i32, i32, bool)| remap(n, g).map(|(n, g)| (n, g, visible));
+    config.layers = Arc::new(config.layers.iter().filter_map(visibility).collect());
+    config.annotations = Arc::new(config.annotations.iter().filter_map(visibility).collect());
+    config.appearances = Arc::new(
+        config
+            .appearances
+            .iter()
+            .filter_map(|&(a, b, c, d)| {
+                let (a, b) = remap(a, b)?;
+                let (c, d) = remap(c, d)?;
+                Some((a, b, c, d))
+            })
+            .collect(),
+    );
+    Ok(bytes)
 }
 
 impl ThumbSource<usize> for CropPicture {
     fn revision(&self, _: &usize, request: &ThumbRequest) -> Revision {
-        Revision::of(&(self.key, request.side, &*self.config.layers, self.config.hide_comments, &*self.config.annotations))
+        Revision::of(&(self.key, request.side, &*self.config.layers, self.config.hide_comments, &*self.config.annotations, &*self.config.appearances))
     }
 
     fn render(&self, page: &usize, request: &ThumbRequest) -> ThumbRender {
@@ -196,20 +262,20 @@ impl ThumbSource<usize> for CropPicture {
             if cancel.is_cancelled() {
                 return Err(LoadFailure::Missing);
             }
-            let mut cos = pdfcraft_cos::Document::open_with_password(source.bytes, source.config.password.as_deref())
-                .map_err(|e| LoadFailure::Message(e.to_string()))?;
-            let object = pdfcraft_model::pages(&cos).get(page).map(|p| p.obj).ok_or(LoadFailure::Missing)?;
-            let media = pdfcraft_cos::Object::Array(source.media.into_iter().map(pdfcraft_cos::Object::Real).collect());
-            cos.update_dict(object, |dict| {
-                dict.set(b"CropBox".to_vec(), media);
-                dict.set(b"Rotate".to_vec(), 0);
-            })
-            .map_err(|e| LoadFailure::Message(e.to_string()))?;
-            let bytes = pdfcraft_cos::write_full(&cos, &Default::default()).map_err(|e| LoadFailure::Message(e.to_string()))?;
+            let mut config = source.config.on_screen();
+            let (render_bytes, page) = if source.needs_uncrop {
+                let bytes = uncropped_page(source.bytes, page, source.media, &mut config).map_err(LoadFailure::Message)?;
+                (bytes, 0)
+            } else {
+                (source.bytes, page)
+            };
+            if cancel.is_cancelled() {
+                return Err(LoadFailure::Missing);
+            }
             let [x0, y0, x1, y1] = source.media;
             let scale = f64::from(side) / ((x1 - x0).max(y1 - y0) * source.unit).max(1.0);
-            let mut renderer = pdfcraft_render::PageRenderer::new(Arc::new(bytes), source.config.on_screen());
-            let out = renderer.render(pdfcraft_render::RenderRequest { page, scale: scale as f32, ..Default::default() });
+            let mut renderer = pdfcraft_render::PageRenderer::new(render_bytes, config);
+            let out = renderer.render(pdfcraft_render::RenderRequest { page, scale: scale as f32, preview: true, ..Default::default() });
             if let Some(error) = out.error {
                 return Err(LoadFailure::Message(error));
             }
@@ -483,12 +549,14 @@ impl PdfCraftApp {
             fields.set(*key, v);
         }
         fields.set("range", PageRangeOptions::field_value(&d.range));
+        let rotated = doc.info.pages.get(current).is_some_and(|p| p.rotation != 0);
         let picture = page.map(|b| CropPicture {
             key: (id, doc.edit_generation(), current),
             bytes: doc.display.clone(),
             config: self.session.render_config(id).unwrap_or_default(),
             media: b[0],
             unit: page_unit,
+            needs_uncrop: b[1] != b[0] || rotated,
         });
         let dialog = HostedParamDialog::new(ctx, KEY, fields, move |fields| {
             // Resizable, so the preview, which fills the room under the fields, grows with it.
@@ -597,6 +665,78 @@ mod tests {
     }
 
     /// Two pages of 432 x 360 points, the first with `/UserUnit` 1 and the second with 2, opened in a session.
+    #[test]
+    fn uncrop_isolates_the_second_page_and_keeps_its_units() {
+        let (session, id) = session_with_user_units();
+        let doc = session.get(id).unwrap();
+        let bytes = uncropped_page(doc.display.clone(), 1, [0.0, 0.0, 432.0, 360.0], &mut Default::default()).unwrap();
+        let cos = pdfcraft_cos::Document::open(bytes).unwrap();
+        let pages = pdfcraft_model::pages(&cos);
+        assert_eq!(pages.len(), 1);
+        let object = cos.get(pages[0].obj);
+        let dict = object.as_dict().unwrap();
+        assert_eq!(dict.int(b"UserUnit"), Some(2));
+        assert_eq!(dict.int(b"Rotate"), Some(0));
+        assert_eq!(pdfcraft_model::pages(&pdfcraft_cos::Document::open(doc.display.clone()).unwrap()).len(), 2);
+    }
+
+    #[test]
+    fn preview_omits_other_pages_and_resets_rotation_and_crop() {
+        use pdfcraft_cos::{Document, Object};
+        let blank = pdfcraft_engine::Session::new().create_blank(612.0, 792.0, 2).unwrap();
+        let mut cos = Document::open(blank).unwrap();
+        let pages = pdfcraft_model::pages(&cos);
+        let first = pages[0].obj;
+        let last = pages[1].obj;
+        // A repeated integer array compresses into a few bytes in an object stream.
+        // Give page one a real, distinct content stream that survives compression.
+        let mut body = String::new();
+        for i in 0..2048 {
+            use std::fmt::Write as _;
+            writeln!(body, "{} {} 1 1 re f", i % 512, i / 512).unwrap();
+        }
+        let drawing = cos.add(Object::Stream(pdfcraft_cos::Stream::flate(pdfcraft_cos::Dict::new(), body.as_bytes())));
+        cos.update_dict(first, |d| d.set(b"Contents".to_vec(), Object::Ref(drawing))).unwrap();
+        cos.update_dict(last, |d| {
+            d.set(b"Rotate".to_vec(), 90);
+            d.set(b"CropBox".to_vec(), Object::Array(vec![Object::Int(10), Object::Int(10), Object::Int(500), Object::Int(700)]));
+        })
+        .unwrap();
+        let original = Arc::new(pdfcraft_cos::write_full(&cos, &Default::default()).unwrap());
+        let preview = uncropped_page(original.clone(), 1, [0.0, 0.0, 612.0, 792.0], &mut Default::default()).unwrap();
+        assert!(preview.len() < original.len() / 2);
+        let one = Document::open(preview).unwrap();
+        let retained = pdfcraft_model::pages(&one);
+        assert_eq!(retained.len(), 1);
+        let page = one.get(retained[0].obj);
+        let dict = page.as_dict().unwrap();
+        assert_eq!(dict.int(b"Rotate"), Some(0));
+        assert_eq!(dict.get(b"CropBox").unwrap().as_array().unwrap()[2].as_f64(), Some(612.0));
+    }
+
+    /// Generated by docs/audit/fixtures.py. Run one file per process to measure peak RSS.
+    #[test]
+    #[ignore = "requires PDFMATS_SCAN pointing to a synthetic scan"]
+    fn measure_single_page_preview() {
+        let path = std::env::var_os("PDFMATS_SCAN").expect("set PDFMATS_SCAN");
+        let input = Arc::new(std::fs::read(path).unwrap());
+        let src = pdfcraft_cos::Document::open(input.clone()).unwrap();
+        let count = pdfcraft_model::pages(&src).len();
+        drop(src);
+        let start = std::time::Instant::now();
+        let mut config = pdfcraft_render::RenderConfig::default();
+        let preview = uncropped_page(input.clone(), count - 1, [0.0, 0.0, 612.0, 792.0], &mut config).unwrap();
+        eprintln!("pages={count} input={} preview={} extraction={:?}", input.len(), preview.len(), start.elapsed());
+        assert!(preview.len() < 2 * 1024 * 1024, "the preview must not contain other scans");
+        let mut renderer = pdfcraft_render::PageRenderer::new(preview, config);
+        let out = renderer.render(pdfcraft_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        assert!(out.error.is_none(), "{:?}", out.error);
+        assert_eq!((out.width, out.height), (612, 792));
+        // The source has a black square below the old crop, in the bottom left.
+        let offset = (786 * 612 + 6) * 4;
+        assert!(out.rgba[offset..offset + 3].iter().all(|&v| v < 32));
+    }
+
     fn session_with_user_units() -> (pdfcraft_engine::Session, pdfcraft_engine::DocId) {
         use pdfcraft_cos::{Document as Cos, Object, SaveOptions, write_full};
         let mut session = pdfcraft_engine::Session::new();
