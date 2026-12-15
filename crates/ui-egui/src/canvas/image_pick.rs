@@ -274,13 +274,17 @@ mod picture_tests {
     #[test]
     fn a_click_on_a_comment_takes_back_the_earlier_click() {
         let ctx = &egui::Context::default();
-        let (mut h, _jobs, at) = open_page(ctx);
+        let (mut h, _jobs, _) = open_page(ctx);
+        // Keep the whole portrait page inside the viewport, including the bottom-left comment.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num0);
+        h.run_steps(6);
+        let page = h.state().views[0].page_screen_rect(0).unwrap();
+        let at = |x: f32, y: f32| page.min + egui::vec2(page.width() * x / 200.0, page.height() * (300.0 - y) / 300.0);
         click_still_being_looked_into(&mut h, &at);
         h.run_steps(30);
-        // The page can move as the toolbars settle. Hit the top stroke of the
-        // unfilled square in the current view, not the initial page position.
-        let page = h.state().views[0].page_screen_rect(0).unwrap();
-        let stroke = page.min + egui::vec2(page.width() * 0.25, page.height() * (221.0 / 300.0));
+        let stroke = at(50.0, 79.0);
+        let viewport = h.state().views[0].viewport_rect();
+        assert!(viewport.contains(stroke), "comment at {stroke:?}, page {page:?}, viewport {viewport:?}");
         assert!(h.state().views[0].session.pending_pick.is_some());
         click(&mut h, stroke);
         assert!(h.state().views[0].session.comments.primary().is_some(), "the comment is selected");
